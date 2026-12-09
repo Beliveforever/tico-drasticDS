@@ -2182,6 +2182,12 @@ static void woplay_menu_frame(DrasticIngameMenu *menu) {
   if(menu->preview_pixels) {
     frame.ndsScreens[0]=menu->preview_pixels;
     frame.ndsScreens[1]=menu->preview_pixels+256*192;
+    for(int i=0;i<menu->config->screen_count && i<3;++i) {
+      const DrasticScreenRect *r=&menu->config->screens[i];
+      frame.placements[frame.placementCount++]=(struct WoScreenPlacement){
+        r->x/panel_width,r->y/panel_height,r->width/panel_width,r->height/panel_height,
+        menu->config->screen_opacity[r->screen],r->screen,menu->config->rotation};
+    }
   }
   frame.manualSlots = 10;
   DIR *dir = opendir(SAVESTATES_DIR);
@@ -2249,7 +2255,11 @@ static void woplay_menu_frame(DrasticIngameMenu *menu) {
     case WoReset: case WoRestart:
       menu->core.reset_ds(menu->core.env,menu->core.clazz);
       drastic_menu_close(menu,true); break;
-    case WoExit: menu->exit_requested = 1; drastic_menu_close(menu,false); break;
+    case WoExit:
+      woplay_core_log(2, "exit", "Exit confirmed in pause menu");
+      menu->exit_requested = 1;
+      drastic_menu_close(menu, false);
+      break;
   }
 }
 #endif

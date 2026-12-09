@@ -775,18 +775,31 @@ static int has_archive_extension(const char *path) {
                        !strcasecmp(extension, ".rar"));
 }
 
+static void exit_stage(const char *stage) {
+#ifdef WOPLAY_MODULE
+  woplay_core_log(2, "exit", stage);
+#else
+  (void)stage;
+#endif
+}
+
 static void shutdown_core(void *clazz, CoreGameThread *game) {
   if (!__atomic_load_n(&game->finished, __ATOMIC_ACQUIRE)) {
     /* Match DraSticEmuActivity.onPause() followed by its shutdown helper:
      * pauseSystem(1), wake the render wait, quitSystem(), join(), and finally
      * releaseSystem().  In particular, never let the menu resume the core and
      * race straight into teardown. */
+    exit_stage("Pausing emulation and waking the render wait");
     core.pauseSystem(fake_env, clazz, 1);
     core.signalScreen(fake_env, clazz);
+    exit_stage("Requesting core shutdown");
     core.quitSystem(fake_env, clazz);
   }
+  exit_stage("Joining game thread");
   pthread_join(game->thread, NULL);
+  exit_stage("Releasing core system");
   core.releaseSystem(fake_env, clazz);
+  exit_stage("Unloading JNI");
   if (core.JNI_OnUnload)
     core.JNI_OnUnload(fake_vm, NULL);
 }
@@ -985,10 +998,16 @@ int main(void) {
   }
 
   void *rom = jni_make_string(prepared_rom_path);
+#ifdef WOPLAY_MODULE
+  woplay_core_log(1, "startup", "Checking selected ROM");
+#endif
   const int rom_type = core.getRomType(fake_env, clazz, rom);
   if (rom_type <= 0)
     fatal_error("Drastic does not recognize this ROM:\n%s", runtime.rom_path);
 
+#ifdef WOPLAY_MODULE
+  woplay_core_log(1, "startup", "Initializing input devices");
+#endif
   padConfigureInput(1, HidNpadStyleSet_NpadStandard);
   hidInitializeTouchScreen();
   hidInitializeMouse();
@@ -1106,7 +1125,10 @@ int main(void) {
       drastic_input_sampler_read(input_sampler, &input);
       drastic_menu_update(menu, input.buttons, input.buttons_down,
                           input.left, input.right);
-      if (drastic_menu_take_exit_request(menu)) controls.exit_requested = 1;
+      if (drastic_menu_take_exit_request(menu)) {
+        controls.exit_requested = 1;
+        break;
+      }
       if (!drastic_menu_is_open(menu)) {
 #ifdef WOPLAY_MODULE
         load_bindings();
@@ -1148,6 +1170,7 @@ int main(void) {
     if (transition_state != 0) {
       const int open_menu = process_input(
           &runtime, &controls, clazz, menu, input_sampler);
+      if (controls.exit_requested) break;
       update_runtime_hud(&hud, &runtime, &controls, 0);
       drastic_renderer_present(&runtime, core.renderFrame, fake_env, clazz,
                                overlay_frame(), false);
@@ -1160,6 +1183,7 @@ int main(void) {
      * gameplay input independently while this render loop is blocked. */
     const int open_menu = process_input(
         &runtime, &controls, clazz, menu, input_sampler);
+    if (controls.exit_requested) break;
     pthr_capture_next_cond_wait_as_frame_sync();
     core.waitScreen(fake_env, clazz);
     if (__atomic_load_n(&game.finished, __ATOMIC_ACQUIRE))
@@ -1185,6 +1209,7 @@ int main(void) {
 #endif
     boot_frames++;
   }
+  exit_stage(controls.exit_requested ? "User requested exit" : "Game or applet loop ended");
   if (lifecycle_hooked) {
     appletUnhook(&lifecycle_cookie);
     appletSetFocusHandlingMode(AppletFocusHandlingMode_SuspendHomeSleep);
@@ -1193,36 +1218,59 @@ int main(void) {
   if (boot_frames == 0 &&
       __atomic_load_n(&game.finished, __ATOMIC_ACQUIRE) && !game.result)
     fatal_error("Drastic could not start:\n%s", runtime.rom_path);
+  exit_stage("Saving preferences");
   prefs_set_int("Wrapper/StateSlot", controls.state_slot);
   prefs_save();
 
   /* Match NetherSX2's chainload ordering: schedule the launcher while the
    * libnx environment is still intact, before core/JIT/runtime teardown. */
-  if (controls.exit_requested && envHasNextLoad() && runtime.launcher_path[0])
-    envSetNextLoad(runtime.launcher_path, runtime.launcher_path);
+  if (controls.exit_requested && envHasNextLoad() && runtime.launcher_path[0]) {
+    exit_stage("Scheduling return program");
+    const Result rc = envSetNextLoad(runtime.launcher_path, runtime.launcher_path);
+#ifdef WOPLAY_MODULE
+    if (R_FAILED(rc)) {
+      char message[64];
+      snprintf(message, sizeof(message), "envSetNextLoad failed: 0x%x", (unsigned)rc);
+      woplay_core_log(4, "exit", message);
+    }
+#else
+    (void)rc;
+#endif
+  }
 
+  exit_stage("Stopping input and rumble");
   drastic_input_sampler_destroy(input_sampler);
   HidVibrationValue stopped[2] = {0};
   send_rumble(stopped);
+  exit_stage("Closing menu and overlay");
   drastic_menu_destroy(menu);
   overlay_shutdown();
+  exit_stage("Detaching renderer from core");
   drastic_renderer_detach_core();
   shutdown_core(clazz, &game);
   /* Stop DraStic-owned Android service workers while their code and any EGL
    * ownership they hold are still valid. hbloader reuses this process for the
    * launcher, so no libdrastic thread may survive the upcoming renderer/SO
    * teardown. */
+  exit_stage("Joining Android service workers");
   pthr_shutdown();
+  exit_stage("Stopping audio");
   opensles_shutdown();
+  exit_stage("Releasing renderer");
   drastic_renderer_shutdown();
+  exit_stage("Finalizing guest runtime");
   libc_finalize_core();
   pthr_finalize();
   libc_memory_shutdown();
+  exit_stage("Unmapping guest library");
   so_unload(&emu_mod);
+  exit_stage("Stopping platform services");
   saltynx_stop();
   switchStorageShutdown();
 #ifdef WOPLAY_MODULE
+  exit_stage("Finishing WoPlay session");
   wo_finish(NULL);
+  exit_stage("Returning to homebrew loader");
 #endif
   extern void NX_NORETURN __libnx_exit(int rc);
   __libnx_exit(0);
