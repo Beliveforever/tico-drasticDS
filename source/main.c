@@ -1,5 +1,8 @@
 /* Drastic Android core host for Nintendo Switch. */
 
+#ifdef WOPLAY_MODULE
+#include "native_game.h"
+#endif
 #include <switch.h>
 #include <ctype.h>
 #include <errno.h>
@@ -19,6 +22,8 @@
 #include "drastic_config.h"
 #include "drastic_jit.h"
 #include "drastic_renderer.h"
+#include "saltynx.h"
+#include "drastic_native_frame.h"
 #include "drastic_rotation.h"
 #include "error.h"
 #include "imports.h"
@@ -32,20 +37,6 @@
 #include "pthr.h"
 #include "so_util.h"
 #include "switch/SwitchStorageBridge.h"
-#ifdef DRASTIC_TICO
-#include "tico/tico_entry.h"
-#include "tico/tico_menu.h"
-
-/* tico's quick menu stands in for the host's in-game menu */
-#define DrasticIngameMenu TicoMenu
-#define drastic_menu_create tico_menu_create
-#define drastic_menu_destroy tico_menu_destroy
-#define drastic_menu_open tico_menu_open
-#define drastic_menu_is_open tico_menu_is_open
-#define drastic_menu_update tico_menu_update
-#define drastic_menu_take_exit_request tico_menu_take_exit_request
-#define drastic_menu_apply_persisted_cheats tico_menu_apply_persisted_cheats
-#endif
 #include "util.h"
 
 static void *heap_so_base;
@@ -296,17 +287,19 @@ static void validate_inputs(const DrasticRuntimeConfig *config) {
     fatal_error("Missing Drastic core:\n%s", config->core_path);
   if (!regular_file(config->rom_path))
     fatal_error("Nintendo DS ROM not found:\n%s", config->rom_path);
+#ifdef WOPLAY_MODULE
+  const char *bios_location=wo_nds_firmware("bios7.bin");
+#else
+  const char *bios_location=SYSTEM_DIR "/nds_bios_arm7.bin";
+#endif
   if ((!regular_file(SYSTEM_DIR "/nds_bios_arm7.bin") &&
        !regular_file(SYSTEM_DIR "/drastic_bios_arm7.bin")) ||
       (!regular_file(SYSTEM_DIR "/nds_bios_arm9.bin") &&
        !regular_file(SYSTEM_DIR "/drastic_bios_arm9.bin")))
-    fatal_error("Nintendo DS BIOS files are missing from\n%s.\n\n"
-                "Copy nds_bios_arm7.bin and nds_bios_arm9.bin there.",
-                SYSTEM_DIR);
+    fatal_error("Nintendo DS BIOS files are missing.\nARM7 BIOS location: %s\nPlace the ARM9 BIOS in the same directory.",bios_location);
   if (!regular_file(SYSTEM_DIR "/nds_firmware_modified.bin") &&
       !regular_file(SYSTEM_DIR "/nds_firmware.bin"))
-    fatal_error("Nintendo DS firmware is missing from\n%s.\n\n"
-                "Copy nds_firmware.bin there.", SYSTEM_DIR);
+    fatal_error("Nintendo DS firmware is missing. Place firmware.bin or nds_firmware.bin alongside %s.",bios_location);
   if (!regular_file(SYSTEM_DIR "/game_database.xml"))
     fatal_error("Drastic game_database.xml is missing from\n%s.", SYSTEM_DIR);
 }
@@ -503,7 +496,6 @@ typedef struct {
   u64 previous_slot;
   u64 reset;
   u64 quit;
-  u64 cycle_layout;
 } RuntimeHotkeys;
 
 typedef struct {
@@ -512,7 +504,6 @@ typedef struct {
   int fast_forward_latched;
   int fast_forward_toggle;
   int microphone_feed;
-  int hinge_closed;
   int exit_requested;
   int state_slot;
   int stylus_speed;
@@ -543,7 +534,6 @@ static void remove_duplicate_hotkeys(RuntimeHotkeys *hotkeys) {
     &hotkeys->previous_slot,
     &hotkeys->reset,
     &hotkeys->quit,
-    &hotkeys->cycle_layout,
   };
   for (unsigned index = 0;
        index < sizeof(ordered) / sizeof(*ordered); index++) {
@@ -583,19 +573,12 @@ static void update_runtime_hud(RuntimeHud *hud,
       hud->window_frames = 0;
     }
   }
-#ifdef DRASTIC_TICO
-  /* each DS screen is 256x192, doubled with high-resolution 3D */
-  const int scale = (config->core_config >> 41) & 1 ? 2 : 1;
-  tico_menu_set_hud(hud->fps, controls->fast_forward > 0, 256 * scale,
-                    192 * scale);
-#else
   overlay_draw_hud(config->show_fps, hud->fps, controls->fast_forward);
-#endif
 }
 
 static void load_runtime_controls(RuntimeControls *controls) {
   controls->hotkeys.menu = buttons_for_combo(
-      prefs_get_string("Wrapper/HotkeyMenu", "L+R+Plus"));
+      prefs_get_string("Wrapper/HotkeyMenu", "ZR+ZL"));
   controls->hotkeys.fast_forward = buttons_for_combo(
       prefs_get_string("Wrapper/HotkeyFastForward", "ZR"));
   controls->hotkeys.swap_screens = buttons_for_combo(
@@ -621,8 +604,6 @@ static void load_runtime_controls(RuntimeControls *controls) {
       prefs_get_string("Wrapper/HotkeyReset", "L+R+Minus+A"));
   controls->hotkeys.quit = buttons_for_combo(
       prefs_get_string("Wrapper/HotkeyQuit", "None"));
-  controls->hotkeys.cycle_layout = buttons_for_combo(
-      prefs_get_string("Wrapper/HotkeyCycleLayout", "None"));
   /* A saved duplicate must never execute two emulator actions. The menu is
    * reserved first, then fast-forward, followed by the remaining hotkeys. */
   remove_duplicate_hotkeys(&controls->hotkeys);
@@ -688,53 +669,10 @@ static void configure_input_sampler(DrasticInputSamplerConfig *config,
       controls->hotkeys.previous_slot;
   config->hotkeys[DRASTIC_INPUT_HOTKEY_RESET] = controls->hotkeys.reset;
   config->hotkeys[DRASTIC_INPUT_HOTKEY_QUIT] = controls->hotkeys.quit;
-  config->hotkeys[DRASTIC_INPUT_HOTKEY_CYCLE_LAYOUT] =
-      controls->hotkeys.cycle_layout;
   config->analog_touch_button = controls->analog_touch_button;
   config->stylus_speed = controls->stylus_speed;
   config->panel_width = panel_width;
   config->panel_height = panel_height;
-}
-
-/* The layouts the cycle hotkey steps through, in order, each with the
- * setting that keeps it in the rotation. */
-static const struct {
-  DrasticLayoutMode layout;
-  const char *key;
-  bool cycled;
-} layout_cycle[] = {
-  {DRASTIC_LAYOUT_VERTICAL, "Wrapper/CycleVertical", true},
-  {DRASTIC_LAYOUT_HORIZONTAL, "Wrapper/CycleHorizontal", true},
-  {DRASTIC_LAYOUT_LARGE, "Wrapper/CycleLarge", true},
-  {DRASTIC_LAYOUT_OVERLAY, "Wrapper/CycleOverlay", true},
-  {DRASTIC_LAYOUT_HYBRID_TOP, "Wrapper/CycleHybridTop", true},
-  {DRASTIC_LAYOUT_HYBRID_BOTTOM, "Wrapper/CycleHybridBottom", true},
-  {DRASTIC_LAYOUT_TOP_ONLY, "Wrapper/CycleTop", true},
-  {DRASTIC_LAYOUT_BOTTOM_ONLY, "Wrapper/CycleBottom", true},
-  {DRASTIC_LAYOUT_CUSTOM, "Wrapper/CycleCustom", false},
-};
-
-/* Moves to the next layout in the rotation and keeps it as the setting. */
-static void cycle_layout(DrasticRuntimeConfig *config) {
-  const int count = (int)(sizeof(layout_cycle) / sizeof(*layout_cycle));
-  int current = -1;
-  for (int index = 0; index < count; index++)
-    if (layout_cycle[index].layout == config->layout) current = index;
-  for (int step = 1; step <= count; step++) {
-    const int index = (current + step + count) % count;
-    if (!prefs_get_bool(layout_cycle[index].key, layout_cycle[index].cycled))
-      continue;
-    if (layout_cycle[index].layout == config->layout) return;
-    config->layout = layout_cycle[index].layout;
-    drastic_config_calculate_layout(config, panel_width, panel_height);
-#ifdef DRASTIC_TICO
-    tico_menu_layout_changed(drastic_config_layout_name(config->layout));
-#else
-    prefs_set_string("Wrapper/Layout",
-                     drastic_config_layout_name(config->layout));
-#endif
-    return;
-  }
 }
 
 static int process_input(DrasticRuntimeConfig *config,
@@ -789,8 +727,9 @@ static int process_input(DrasticRuntimeConfig *config,
                                : combo_held(held, controls->hotkeys.fast_forward);
   if (fast_forward != controls->fast_forward) {
     controls->fast_forward = fast_forward;
-    uint64_t packed = config->core_config;
-    if (fast_forward) packed |= UINT64_C(1) << 29;
+    const uint64_t packed = fast_forward
+        ? drastic_config_for_fast_forward(config->core_config)
+        : config->core_config;
     core.applyConfig(fake_env, clazz, (jlong)packed);
   }
   if (pressed & DRASTIC_INPUT_HOTKEY_BIT(
@@ -798,8 +737,6 @@ static int process_input(DrasticRuntimeConfig *config,
     config->swap_screens ^= 1;
     drastic_config_calculate_layout(config, panel_width, panel_height);
   }
-  if (pressed & DRASTIC_INPUT_HOTKEY_BIT(DRASTIC_INPUT_HOTKEY_CYCLE_LAYOUT))
-    cycle_layout(config);
   const int microphone_feed =
       config->microphone_enabled &&
       config->microphone_source == DRASTIC_MICROPHONE_SIMULATED &&
@@ -808,10 +745,8 @@ static int process_input(DrasticRuntimeConfig *config,
     controls->microphone_feed = microphone_feed;
     core.setWhitenoiseFeed(fake_env, clazz, microphone_feed != 0);
   }
-  if (pressed & DRASTIC_INPUT_HOTKEY_BIT(DRASTIC_INPUT_HOTKEY_LID)) {
-    controls->hinge_closed ^= 1;
-    core.setHingeStatus(fake_env, clazz, controls->hinge_closed != 0);
-  }
+  if (pressed & DRASTIC_INPUT_HOTKEY_BIT(DRASTIC_INPUT_HOTKEY_LID))
+    drastic_menu_toggle_lid(menu);
 
   if (config->lua_enabled && core.luaUpdateAxisValues)
     core.luaUpdateAxisValues(fake_env, clazz,
@@ -872,34 +807,13 @@ typedef struct {
   int suspended;
   int resume_core;
   int resumed;
-  /* the game has shown its first frames, so there is something to save */
-  int started;
 } AppletLifecycle;
-
-#ifdef DRASTIC_TICO
-/* Saves the game into the auto slot, presenting frames meanwhile as the menu
- * does while it is open: the core writes the state on its own thread. */
-static void tico_auto_save(AppletLifecycle *lifecycle) {
-  if (!tico_menu_begin_auto_save(lifecycle->menu)) return;
-  while (!tico_menu_auto_save_done(lifecycle->menu)) {
-    drastic_renderer_present(lifecycle->runtime, core.renderFrame, fake_env,
-                             lifecycle->clazz, overlay_frame(), false);
-    svcSleepThread(16 * 1000 * 1000LL);
-  }
-}
-#endif
 
 static void suspend_emulation(AppletLifecycle *lifecycle) {
   if (!lifecycle || lifecycle->suspended) return;
   lifecycle->suspended = 1;
   drastic_input_sampler_update_runtime(
       lifecycle->input_sampler, lifecycle->runtime, false);
-#ifdef DRASTIC_TICO
-  /* HOME may be the last chance: the game can be closed from there */
-  if (!__atomic_load_n(&lifecycle->game->finished, __ATOMIC_ACQUIRE) &&
-      lifecycle->started)
-    tico_auto_save(lifecycle);
-#endif
   lifecycle->resume_core =
       !__atomic_load_n(&lifecycle->game->finished, __ATOMIC_ACQUIRE) &&
       !drastic_menu_is_open(lifecycle->menu);
@@ -943,79 +857,29 @@ static void applet_lifecycle_hook(AppletHookType hook, void *parameter) {
   }
 }
 
-#ifdef DRASTIC_TICO
-/* The game list draws over an empty frame: there is no core frame to take. */
-static void no_core_frame(void *env, void *clazz, int top, int bottom,
-                          unsigned char swap) {
-  (void)env; (void)clazz; (void)top; (void)bottom; (void)swap;
-}
-
-static void present_library(void *user) {
-  drastic_renderer_present((DrasticRuntimeConfig *)user, no_core_frame, NULL,
-                           NULL, NULL, false);
-}
-
-/* Started without a game: the renderer shows the game list, and the chosen
- * game is launched in a fresh process (or Exit leaves). Does not return. */
-static void NX_NORETURN run_library(DrasticRuntimeConfig *runtime) {
-  select_panel_size();
-  drastic_config_calculate_layout(runtime, panel_width, panel_height);
-  if (!drastic_renderer_init(runtime))
-    fatal_error("Could not initialize the %s renderer.",
-                drastic_renderer_backend_name());
-  fatal_error_set_graphics_active(1);
-  runtime->screen_count = 0;
-  tico_library_run(present_library, runtime);
-  drastic_renderer_shutdown();
-  romfsExit();
-  extern void NX_NORETURN __libnx_exit(int rc);
-  __libnx_exit(0);
-}
-
-int main(int argc, char **argv) {
-#else
+#ifdef WOPLAY_MODULE
+const char *wo_builtin_module(void) { return "drastic"; }
+const char *wo_builtin_program(void) { return "woplay-drastic.nro"; }
+#endif
 int main(void) {
-#endif
   cpu_boost(1);
+  saltynx_start();
   bool cpu_boost_active = true;
-#ifdef DRASTIC_TICO
-  romfsInit();
-  /* The emulator's folder; before 3.0.1 it was tico/system/nds. tico moves
-   * it too, but DraStic may start without tico. */
-  {
-    struct stat st;
-    if (stat("/tico/system/drastic", &st) != 0 && stat("/tico/system/nds", &st) == 0)
-      rename("/tico/system/nds", "/tico/system/drastic");
-  }
-  /* Mesa's shader cache beside the emulator's files, not at the SD card's
-   * root (sdmc:/.mesa); Mesa only makes the last folder of the path */
-  if (!getenv("MESA_SHADER_CACHE_DIR")) {
-    mkdir("/tico", 0777);
-    mkdir("/tico/system", 0777);
-    mkdir("/tico/system/drastic", 0777);
-    mkdir("/tico/system/drastic/cache", 0777);
-    mkdir("/tico/system/drastic/cache/mesa", 0777);
-    setenv("MESA_SHADER_CACHE_DIR", "/tico/system/drastic/cache/mesa", 1);
-  }
-  /* Drastic's own files (drastic.ini, cheats, shaders...) sat one folder down,
-   * in tico/system/drastic/drastic, before 3.0.0 was republished */
-  tico_lift_legacy_data_root("/tico/system/drastic/drastic", DATA_ROOT);
-  tico_config_load();
-  tico_make_directories();
-#endif
   setup_directories();
   prefs_init(PREFS_PATH);
-#ifdef DRASTIC_TICO
-  tico_prepare(argc, argv);
-  tico_menu_load_config();
+#ifdef WOPLAY_MODULE
+  prefs_load_woplay();
+  prefs_set_disc_path(wo_rom());
+  prefs_set_string("Wrapper/CoreSo", "/tico/modules/drastic/cores/" SO_NAME);
+  prefs_set_string("Wrapper/LauncherPath", wo_return_program());
 #endif
   const char *configured_renderer =
-      prefs_get_string("Wrapper/Renderer", "vk");
+      prefs_get_string("Wrapper/Renderer", "deko3d");
   drastic_renderer_select(configured_renderer);
   /* The unified Horizon Mesa EGL archive contains both native NVC0 and Zink.
    * Select the configured backend before the process creates its first EGL
    * display; an EGLDisplay keeps that backend for its entire lifetime. */
-  if (!drastic_renderer_is_vulkan()) {
+  if (drastic_renderer_backend() == DRASTIC_RENDERER_BACKEND_GL) {
     const bool use_zink = !strcmp(configured_renderer, "zink");
     setenv("MESA_SWITCH_GL_DRIVER", use_zink ? "zink" : "nvc0", 1);
     setenv("MESA_LOADER_DRIVER_OVERRIDE", use_zink ? "zink" : "nouveau", 1);
@@ -1035,9 +899,6 @@ int main(void) {
       runtime.microphone_source == DRASTIC_MICROPHONE_EXTERNAL
           ? OPENSLES_MIC_SOURCE_EXTERNAL
           : OPENSLES_MIC_SOURCE_SIMULATED);
-#ifdef DRASTIC_TICO
-  if (tico_library_mode()) run_library(&runtime);
-#endif
   char storage_error[256];
   if (!switchStorageInitializeForPath(DATA_ROOT "/launcher.ini", runtime.rom_path,
                                       sizeof(runtime.rom_path), storage_error,
@@ -1062,6 +923,9 @@ int main(void) {
   resolve_core();
   if (!drastic_compat_install(&emu_mod))
     fatal_error("Unsupported Drastic ARM64 core compatibility layout.");
+  if (drastic_renderer_is_deko3d() && !drastic_native_frame_install(&emu_mod))
+    fatal_error("Unsupported Drastic ARM64 native framebuffer layout.\n"
+                "Deko3D requires r2.6.0.4a build 109.");
   if (!configure_core_jit(&emu_mod))
     fatal_error("Unsupported Drastic ARM64 core JIT layout.");
   so_finalize(&emu_mod);
@@ -1098,6 +962,9 @@ int main(void) {
     fatal_error("Could not initialize the %s renderer.",
                 drastic_renderer_backend_name());
   }
+#ifdef WOPLAY_MODULE
+  woplay_core_log(2,"renderer",drastic_renderer_backend_name());
+#endif
   fatal_error_set_graphics_active(1);
   overlay_init(runtime.rotation);
   drastic_config_calculate_layout(&runtime, panel_width, panel_height);
@@ -1113,23 +980,6 @@ int main(void) {
                              sizeof(prepared_rom_path), archive_error,
                              sizeof(archive_error)))
       fatal_error("Could not open the ZIP game:\n%s\n\n%s",
-                  runtime.rom_path, archive_error);
-    native_archive = 0;
-  } else if (extension && !strcasecmp(extension, ".7z")) {
-    char archive_error[256];
-    if (!drastic_7z_prepare(runtime.rom_path, prepared_rom_path,
-                            sizeof(prepared_rom_path), archive_error,
-                            sizeof(archive_error)))
-      fatal_error("Could not open the 7z game:\n%s\n\n%s",
-                  runtime.rom_path, archive_error);
-    native_archive = 0;
-  } else if (extension && !strcasecmp(extension, ".rar")) {
-    /* Unpacked once like .7z, rather than left to Drastic's own reader */
-    char archive_error[256];
-    if (!drastic_rar_prepare(runtime.rom_path, prepared_rom_path,
-                             sizeof(prepared_rom_path), archive_error,
-                             sizeof(archive_error)))
-      fatal_error("Could not open the RAR game:\n%s\n\n%s",
                   runtime.rom_path, archive_error);
     native_archive = 0;
   }
@@ -1154,11 +1004,15 @@ int main(void) {
   if (controls.state_slot < 0 || controls.state_slot > 9)
     controls.state_slot = 0;
   load_runtime_controls(&controls);
+#ifdef WOPLAY_MODULE
+  woplay_core_log(2, "menu.binding", prefs_get_string("Wrapper/HotkeyMenu", "ZR+ZL"));
+#endif
 
   DrasticMenuCore menu_core = {
     .env = fake_env,
     .clazz = clazz,
     .pause_system = core.pauseSystem,
+    .set_hinge_status = core.setHingeStatus,
     .save_state = core.saveState,
     .load_state = core.loadState,
     .is_saving = core.isSaving,
@@ -1189,10 +1043,6 @@ int main(void) {
   DrasticIngameMenu *menu = drastic_menu_create(
       &runtime, &menu_core, &controls.state_slot);
   if (!menu) fatal_error("Could not allocate the in-game menu.");
-#ifdef DRASTIC_TICO
-  tico_menu_set_toggle_combo(menu, controls.hotkeys.menu);
-  tico_menu_set_core_rom(menu, prepared_rom_path);
-#endif
 
   CoreGameThread game = {
     .clazz = clazz,
@@ -1258,6 +1108,19 @@ int main(void) {
                           input.left, input.right);
       if (drastic_menu_take_exit_request(menu)) controls.exit_requested = 1;
       if (!drastic_menu_is_open(menu)) {
+#ifdef WOPLAY_MODULE
+        load_bindings();
+        load_runtime_controls(&controls);
+        DrasticInputSamplerConfig updated;
+        configure_input_sampler(&updated, &controls, clazz);
+        if (memcmp(&input_config, &updated, sizeof(updated)) != 0) {
+          drastic_input_sampler_destroy(input_sampler);
+          input_config = updated;
+          input_sampler = drastic_input_sampler_create(&input_config);
+          if (!input_sampler) fatal_error("Could not update the input sampler.");
+          lifecycle.input_sampler = input_sampler;
+        }
+#endif
         /* Overlay changes rebuild DraStic's base config, which intentionally
          * excludes the transient fast-forward bit. Reconcile that bit on the
          * first resumed input sample even when a toggle remains latched. */
@@ -1265,6 +1128,9 @@ int main(void) {
       }
       drastic_input_sampler_update_runtime(
           input_sampler, &runtime, !drastic_menu_is_open(menu));
+#ifdef WOPLAY_MODULE
+      if (drastic_menu_is_open(menu) && drastic_renderer_is_deko3d()) continue;
+#endif
       drastic_renderer_present(&runtime, core.renderFrame, fake_env, clazz,
                                overlay_frame(), false);
       continue;
@@ -1299,9 +1165,6 @@ int main(void) {
     if (__atomic_load_n(&game.finished, __ATOMIC_ACQUIRE))
       break;
     update_runtime_hud(&hud, &runtime, &controls, 1);
-#ifdef DRASTIC_TICO
-    tico_playtime_frame(!drastic_menu_is_open(menu));
-#endif
     drastic_renderer_present(&runtime, core.renderFrame, fake_env, clazz,
                              overlay_frame(), true);
     if (cpu_boost_active) {
@@ -1317,11 +1180,8 @@ int main(void) {
     /* Complete the waitScreen/renderFrame pair before pauseSystem() opens the
      * menu; the request is local to this frame and needs no persistent state. */
     if (open_menu) drastic_menu_open(menu);
-#ifdef DRASTIC_TICO
-    if (boot_frames == 1) {
-      lifecycle.started = 1;
-      tico_menu_offer_resume(menu);
-    }
+#ifdef WOPLAY_MODULE
+    if (boot_frames == 0) wo_game_loaded();
 #endif
     boot_frames++;
   }
@@ -1335,28 +1195,18 @@ int main(void) {
     fatal_error("Drastic could not start:\n%s", runtime.rom_path);
   prefs_set_int("Wrapper/StateSlot", controls.state_slot);
   prefs_save();
-#ifdef DRASTIC_TICO
-  tico_playtime_flush(); /* the game's last seconds */
-  const bool restart = tico_menu_take_restart_request(menu);
-  if (controls.exit_requested && lifecycle.started &&
-      !__atomic_load_n(&game.finished, __ATOMIC_ACQUIRE))
-    tico_auto_save(&lifecycle);
-#endif
 
   /* Match NetherSX2's chainload ordering: schedule the launcher while the
    * libnx environment is still intact, before core/JIT/runtime teardown. */
-#ifdef DRASTIC_TICO
-  if (controls.exit_requested && !(restart && tico_queue_restart()))
-    tico_queue_return();
-#else
   if (controls.exit_requested && envHasNextLoad() && runtime.launcher_path[0])
     envSetNextLoad(runtime.launcher_path, runtime.launcher_path);
-#endif
 
   drastic_input_sampler_destroy(input_sampler);
   HidVibrationValue stopped[2] = {0};
   send_rumble(stopped);
   drastic_menu_destroy(menu);
+  overlay_shutdown();
+  drastic_renderer_detach_core();
   shutdown_core(clazz, &game);
   /* Stop DraStic-owned Android service workers while their code and any EGL
    * ownership they hold are still valid. hbloader reuses this process for the
@@ -1369,9 +1219,10 @@ int main(void) {
   pthr_finalize();
   libc_memory_shutdown();
   so_unload(&emu_mod);
+  saltynx_stop();
   switchStorageShutdown();
-#ifdef DRASTIC_TICO
-  romfsExit();
+#ifdef WOPLAY_MODULE
+  wo_finish(NULL);
 #endif
   extern void NX_NORETURN __libnx_exit(int rc);
   __libnx_exit(0);

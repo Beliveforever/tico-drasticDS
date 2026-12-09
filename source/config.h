@@ -10,26 +10,7 @@
 
 #define SO_NAME "libdrastic_arm64.so"
 
-#ifdef DRASTIC_TICO
-/* tico build: cartridge saves, save states and the BIOS come from the folders
- * set in tico's module Paths tab (tico/tico_menu.cpp); Drastic's own files
- * stay under tico's default NDS system folder. */
-#ifdef __cplusplus
-extern "C" {
-#endif
-const char *tico_nds_system_dir(void);
-const char *tico_nds_saves_dir(void);
-const char *tico_nds_states_dir(void);
-#ifdef __cplusplus
-}
-#endif
-#define DATA_ROOT       "/tico/system/drastic"
-/* The custom shader presets built into the NRO, read in place; the user's
- * own .dfx files in SHADERS_DIR come first */
-#define BUNDLED_SHADERS_DIR "romfs:/shaders"
-#else
 #define DATA_ROOT       "/switch/drastic"
-#endif
 #define SYSTEM_DIR      DATA_ROOT "/system"
 #define USER_DIR        DATA_ROOT "/user"
 #define CACHE_DIR       DATA_ROOT "/cache"
@@ -40,13 +21,8 @@ const char *tico_nds_states_dir(void);
 #define SHADERS_DIR     DATA_ROOT "/shaders"
 #define SLOT2_DIR       DATA_ROOT "/slot2"
 #define MICROPHONE_DIR  DATA_ROOT "/microphone"
-#ifdef DRASTIC_TICO
-#define SAVESTATES_DIR  tico_nds_states_dir()
-#define BACKUPS_DIR     tico_nds_saves_dir()
-#else
 #define SAVESTATES_DIR  USER_DIR "/savestates"
 #define BACKUPS_DIR     USER_DIR "/backup"
-#endif
 #define PREFS_NAME      "drastic.ini"
 #define PREFS_PATH      DATA_ROOT "/" PREFS_NAME
 #define DEFAULT_ROM_PATH GAMES_DIR "/game.nds"

@@ -65,24 +65,40 @@ FILE *stderr_ptr = (FILE *)&fake_sF[2][0];
 // small local shims (the long tail; the heavy lifting is in libc_shim/pthr/egl)
 // ---------------------------------------------------------------------------
 
-int __android_log_print(int prio, const char *tag, const char *fmt, ...) {
-  (void)prio;
-  (void)tag;
-  (void)fmt;
+#ifdef WOPLAY_MODULE
+#include "native_game.h"
+static int log_severity(int priority) {
+  return priority <= 2 ? 0 : priority == 3 ? 1 : priority == 4 ? 2 : priority == 5 ? 3 : 4;
+}
+#endif
+static int __android_log_vprint_fake(int prio, const char *tag, const char *fmt, va_list va) {
+#ifdef WOPLAY_MODULE
+  const int severity = log_severity(prio);
+  if (fmt && woplay_core_log_enabled(severity)) {
+    char message[1024];
+    vsnprintf(message, sizeof(message), fmt, va);
+    woplay_core_log(severity, tag ? tag : "drastic", message);
+  }
+#else
+  (void)prio; (void)tag; (void)fmt; (void)va;
+#endif
   return 0;
 }
 
-static int __android_log_write_fake(int prio, const char *tag, const char *text) {
-  (void)prio;
-  (void)tag;
-  (void)text;
-  return 0;
+int __android_log_print(int prio, const char *tag, const char *fmt, ...) {
+  va_list args;
+  va_start(args, fmt);
+  const int result = __android_log_vprint_fake(prio,tag,fmt,args);
+  va_end(args);
+  return result;
 }
-static int __android_log_vprint_fake(int prio, const char *tag, const char *fmt, va_list va) {
-  (void)prio;
-  (void)tag;
-  (void)fmt;
-  (void)va;
+
+static int __android_log_write_fake(int prio, const char *tag, const char *text) {
+#ifdef WOPLAY_MODULE
+  if (text) woplay_core_log(log_severity(prio), tag ? tag : "drastic", text);
+#else
+  (void)prio; (void)tag; (void)text;
+#endif
   return 0;
 }
 
@@ -755,11 +771,9 @@ static void set_import_address(const char *name, uintptr_t address) {
   }
 }
 
-static void select_vulkan_graphics_imports(void) {
-  /* The Vulkan presenter receives the completed DS screens through the two
-   * texture upload hooks.  Every other Android GLES/EGL entry point remains a
-   * benign stub, matching the former dedicated Vulkan host without exporting
-   * duplicate Mesa symbols from a second executable. */
+static void select_native_graphics_imports(void) {
+  /* Native display backends never create an Android GLES/EGL context. Vulkan
+   * keeps its existing upload capture; Deko3D reads the producer banks itself. */
   for (size_t index = 0; index < dynlib_numfunctions; index++) {
     const char *name = dynlib_functions[index].symbol;
     if ((name[0] == 'g' && name[1] == 'l' &&
@@ -768,10 +782,12 @@ static void select_vulkan_graphics_imports(void) {
       dynlib_functions[index].func = (uintptr_t)&ret0;
   }
 
-  set_import_address("glBindTexture",
-                     (uintptr_t)&drastic_vk_capture_gl_bind_texture);
-  set_import_address("glTexSubImage2D",
-                     (uintptr_t)&drastic_vk_capture_gl_tex_sub_image_2d);
+  if (drastic_renderer_is_vulkan()) {
+    set_import_address("glBindTexture",
+                       (uintptr_t)&drastic_vk_capture_gl_bind_texture);
+    set_import_address("glTexSubImage2D",
+                       (uintptr_t)&drastic_vk_capture_gl_tex_sub_image_2d);
+  }
   set_import_address("eglInitialize", (uintptr_t)&vk_egl_initialize);
   set_import_address("eglChooseConfig", (uintptr_t)&vk_egl_choose_config);
   set_import_address("eglGetConfigAttrib",
@@ -797,5 +813,6 @@ void update_imports(void) {
     g_ctype_table[c + 1] = m;
   }
   g_ctype_table[0] = 0;
-  if (drastic_renderer_is_vulkan()) select_vulkan_graphics_imports();
+  if (drastic_renderer_is_vulkan() || drastic_renderer_is_deko3d())
+    select_native_graphics_imports();
 }

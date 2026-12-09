@@ -290,6 +290,7 @@ static void *input_thread_main(void *opaque) {
   u64 previous_buttons = 0;
   u64 previous_tick = armGetSystemTick();
   int last_buttons = 0;
+  uint32_t pending_menu_parts=0;
   int last_touch = 0;
   int last_autofire = 0;
   int last_enabled = 0;
@@ -309,11 +310,26 @@ static void *input_thread_main(void *opaque) {
 
     uint32_t hotkeys_pressed = 0;
     u64 game_held = held;
+    const u64 menu_combo=sampler->config.hotkeys[DRASTIC_INPUT_HOTKEY_MENU];
+    const bool opening_menu=combo_held(held,menu_combo);
+    if(opening_menu || !runtime.gameplay_enabled)pending_menu_parts=0;
     for (int index = 0; index < DRASTIC_INPUT_HOTKEY_COUNT; index++) {
       if (index == DRASTIC_INPUT_HOTKEY_MOTION_STYLUS_RECENTER &&
           runtime.stylus_mode != DRASTIC_STYLUS_MOTION)
         continue;
       const u64 combo = sampler->config.hotkeys[index];
+      // A tap can still run the individual action. Wait for release to distinguish it from opening the menu.
+      if(combo && combo!=menu_combo && (combo&menu_combo)==combo) {
+        const uint32_t bit=DRASTIC_INPUT_HOTKEY_BIT(index);
+        if(combo_held(held,combo)) {
+          game_held&=~combo;
+          if(!opening_menu && runtime.gameplay_enabled && !combo_held(previous_buttons,combo))pending_menu_parts|=bit;
+        } else if(pending_menu_parts&bit) {
+          hotkeys_pressed|=bit;
+          pending_menu_parts&=~bit;
+        }
+        continue;
+      }
       if (combo_held(held, combo)) {
         game_held &= ~combo;
         if (!combo_held(previous_buttons, combo))

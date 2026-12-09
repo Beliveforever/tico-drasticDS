@@ -13,7 +13,7 @@ include $(DEVKITPRO)/libnx/switch_rules
 TARGET		:=	$(notdir $(CURDIR))
 APP_TITLE	:=	Drastic DS
 APP_AUTHOR	:=	naga
-APP_VERSION	:=	1.1.2
+APP_VERSION	:=	1.2.2
 BUILD		:=	build
 SOURCES		:=	source source/hooks source/switch
 DATA		:=	data
@@ -27,21 +27,11 @@ STORAGE_BUILD ?= $(TOPDIR)/launcher/dependencies/build
 LIBSMB2_INCLUDE ?= $(STORAGE_BUILD)/_deps/libsmb2-src/include
 LIBUSBHSFS_INCLUDE ?= $(STORAGE_BUILD)/_deps/libusbhsfs-src/include
 MESA_SDK ?= $(TOPDIR)/../mesa-switch-unified-sdk
-
-# TICO=1 builds the host as tico-drastic.nro, the entrypoint the tico frontend
-# chainloads (source/tico). TICO_ROMFS is an optional staged romfs holding
-# cores/libdrastic_arm64.so and res/game_database.xml.
-ifeq ($(TICO),1)
-TARGET		:=	tico-drastic
-APP_TITLE	:=	tico-drastic
-APP_AUTHOR	:=	Exophase, Naga/ticoverse.com
-APP_VERSION	:=	3.0.0
-ICON		:=	tico/icon.jpg
-BUILD		:=	build_tico
-SOURCES		+=	source/tico source/tico/overlay \
-			third_party/imgui third_party/imgui/backends
-INCLUDES	+=	third_party/imgui third_party/imgui/backends third_party/tico
-endif
+DEKO_DEPS ?= $(TOPDIR)/.drasticds-nx-cache/deko-deps
+DEKO_LIBS := $(DEKO_DEPS)/lsfg/liblsfg.a \
+			 $(DEKO_DEPS)/lsfg/liblsfg_spirv_cross.a \
+			 $(DEKO_DEPS)/uam-generated/uam_isolated.o
+INCLUDES += third_party/lsfg-deko3d/include $(DEKO_DEPS)/lsfg/include
 
 #---------------------------------------------------------------------------------
 # options for code generation
@@ -50,8 +40,19 @@ ARCH	:=	-march=armv8-a+crc+crypto -mtune=cortex-a57 -mtp=soft -fPIE
 OPTIMIZATION := -O3 -flto=auto
 
 DEFINES	:=	-D__SWITCH__
-ifeq ($(TICO),1)
-DEFINES	+=	-DDRASTIC_TICO -DIMGUI_USER_CONFIG=\"imgui_user_config.h\"
+
+ifeq ($(WOPLAY_MODULE),1)
+TARGET := woplay-drastic
+APP_TITLE := WoPlay DraStic
+APP_AUTHOR := WoPlay
+APP_VERSION := $(shell sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' "$(TOPDIR)/gbastation/module.json")
+BUILD := build_woplay
+WOPLAY_SDK ?= $(TOPDIR)/../GBAStationEX/build/native-switch
+DEFINES += -DWOPLAY_MODULE
+INCLUDES += $(TOPDIR)/../GBAStationEX/tools/cores/native
+WOPLAY_LINK := -Wl,--wrap=main,--wrap=envSetNextLoad $(WOPLAY_SDK)/tico-menu.o \
+  $(WOPLAY_SDK)/libwoplay_tico.a $(WOPLAY_SDK)/libwoplay_native.a \
+  $(WOPLAY_SDK)/sdk/libgbs_emulation.a $(WOPLAY_SDK)/sdk/libgbs_core_common.a -lmbedcrypto
 endif
 
 # --- unified renderer host --------------------------------------------------
@@ -92,21 +93,16 @@ STORAGE_LIBS := $(STORAGE_BUILD)/_deps/libsmb2-build/lib/libsmb2.a \
 # Unified EGL embeds both NVC0 and Zink, while the Vulkan renderer calls the
 # same loaderless NVK archive directly. Keep the complete static dependency set
 # in one rescan group so both runtime paths resolve from a single executable.
-# nothing references libelf; the switch-dev image does not ship it (ELF_LIB=)
-ELF_LIB ?= -lelf
 LIBDIRS	:= $(MESA_SDK) $(PORTLIBS) $(LIBNX)
 LIBS	:= -Wl,-u,vk_icdGetInstanceProcAddr \
 		-Wl,-u,vk_icdNegotiateLoaderICDInterfaceVersion -pthread \
-		-Wl,--start-group $(STORAGE_LIBS) -lminizip -larchive -lbz2 -llzma -llz4 \
+		-Wl,--start-group $(WOPLAY_LINK) $(STORAGE_LIBS) $(DEKO_LIBS) -lminizip \
 		-l:libGLESv2.a -l:libEGL.a -l:libvulkan.a -l:libglapi.a \
 		-l:libmesa_util_c11.a -l:libblake3.a -l:libmesa_util.a \
 		-l:libmesa_util_simd.a -l:libxmlconfig.a \
-		$(ELF_LIB) -lexpat -lzstd -lz -lnx -lstdc++ -lm \
+		`$(PREFIX)pkg-config --libs SDL2_image freetype2` \
+		-lexpat -lzstd -lz -ldeko3d -lnx -lstdc++ -lm \
 		-Wl,--end-group
-ifeq ($(TICO),1)
-# TicoSecure (source/tico/TicoSecure.h): the session tico seals for each launch
-LIBS	+= -lsodium
-endif
 
 #---------------------------------------------------------------------------------
 ifneq ($(BUILD),$(notdir $(CURDIR)))
@@ -138,6 +134,7 @@ export HFILES_BIN	:=	$(addsuffix .h,$(subst .,_,$(BINFILES)))
 export INCLUDE	:=	$(foreach dir,$(INCLUDES),-I$(call absolute_or_local,$(dir))) \
 			$(foreach dir,$(LIBDIRS),-I$(dir)/include) \
 			-I$(LIBSMB2_INCLUDE) -I$(LIBUSBHSFS_INCLUDE) \
+			-I$(PORTLIBS)/include/freetype2 \
 			-I$(CURDIR)/$(BUILD)
 
 export LIBPATHS	:=	$(foreach dir,$(LIBDIRS),-L$(dir)/lib)
@@ -161,10 +158,6 @@ endif
 
 ifeq ($(strip $(NO_NACP)),)
 	export NROFLAGS += --nacp=$(CURDIR)/$(TARGET).nacp
-endif
-
-ifneq ($(strip $(TICO_ROMFS)),)
-	export NROFLAGS += --romfsdir=$(TICO_ROMFS)
 endif
 
 ifneq ($(APP_TITLEID),)
@@ -197,12 +190,15 @@ all	:	$(OUTPUT).nro
 
 ifeq ($(strip $(NO_NACP)),)
 $(OUTPUT).nro	:	$(OUTPUT).elf $(OUTPUT).nacp
+ifeq ($(WOPLAY_MODULE),1)
+$(OUTPUT).nacp : $(TOPDIR)/gbastation/module.json
+endif
 else
 $(OUTPUT).nro	:	$(OUTPUT).elf
 endif
 
 # Relink when the prebuilt storage archives change, not only on source edits.
-$(OUTPUT).elf	:	$(OFILES) $(STORAGE_LIBS)
+$(OUTPUT).elf	:	$(OFILES) $(STORAGE_LIBS) $(DEKO_LIBS) $(filter %.o %.a,$(WOPLAY_LINK))
 
 $(OFILES_SRC)	: $(HFILES_BIN)
 

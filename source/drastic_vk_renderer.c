@@ -9,6 +9,7 @@
 #include <string.h>
 
 #include "config.h"
+#include "saltynx.h"
 #include "dfx_fxaa_frag_bin.h"
 #include "dfx_fxaa_hq_frag_bin.h"
 #include "dfx_fxaa_hq_vert_bin.h"
@@ -41,7 +42,6 @@
 #define drastic_renderer_set_custom_shader \
   drastic_vk_renderer_set_custom_shader
 #define drastic_renderer_last_error drastic_vk_renderer_last_error
-#include "drastic_overlay_hook.h"
 #include "drastic_renderer.h"
 #include "drastic_rotation.h"
 #include "drastic_vk_capture.h"
@@ -255,7 +255,6 @@ static int texture_for_role(int screen, DrasticDfxTextureRole role) {
 static int final_effect(const DrasticDfxChain *chain) {
   if (chain->final_shader == DRASTIC_DFX_QUILEZ) return 2;
   if (chain->final_shader == DRASTIC_DFX_SCANLINE) return 3;
-  if (chain->final_shader == DRASTIC_DFX_FSR) return 4;
   return chain->final_sampler == DRASTIC_DFX_LINEAR ? 1 : 0;
 }
 
@@ -1488,7 +1487,9 @@ static int create_custom_pipeline(VkCustomState *state, int pass_index) {
     .rasterizationSamples = VK_SAMPLE_COUNT_1_BIT,
   };
   const VkPipelineColorBlendAttachmentState blend_attachment = {
-    .blendEnable = VK_FALSE,
+    .blendEnable = pass_index+1==state->shader.pass_count,
+    .srcColorBlendFactor=VK_BLEND_FACTOR_CONSTANT_ALPHA, .dstColorBlendFactor=VK_BLEND_FACTOR_ONE_MINUS_CONSTANT_ALPHA,
+    .srcAlphaBlendFactor=VK_BLEND_FACTOR_ONE, .dstAlphaBlendFactor=VK_BLEND_FACTOR_ZERO,
     .colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
                       VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT,
   };
@@ -1496,12 +1497,12 @@ static int create_custom_pipeline(VkCustomState *state, int pass_index) {
     .sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
     .attachmentCount = 1, .pAttachments = &blend_attachment,
   };
-  const VkDynamicState dynamic_states[2] = {
-    VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR,
+  const VkDynamicState dynamic_states[3] = {
+    VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR, VK_DYNAMIC_STATE_BLEND_CONSTANTS,
   };
   const VkPipelineDynamicStateCreateInfo dynamic_state = {
     .sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO,
-    .dynamicStateCount = 2, .pDynamicStates = dynamic_states,
+    .dynamicStateCount = pass_index+1==state->shader.pass_count?3:2, .pDynamicStates = dynamic_states,
   };
   const VkGraphicsPipelineCreateInfo pipeline_info = {
     .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
@@ -1868,8 +1869,7 @@ static void build_draws(const DrasticRuntimeConfig *config,
           final_effect(chain), 2, (float)g_textures[texture].width,
           (float)g_textures[texture].height, target_width,
           target_height);
-      screen.padding[0] = (float)config->fsr_sharpness / 100.0f;
-      screen.color[3] = rectangle->opacity > 0.0f ? rectangle->opacity : 1.0f;
+      screen.color[3]=config->screen_opacity[screen_index];
       add_rectangle(rectangle->x, rectangle->y, rectangle->width,
                     rectangle->height, config->rotation,
                     texture, chain->final_sampler,
@@ -2091,7 +2091,7 @@ static int record_filter_chains(VkCommandBuffer command,
   return 1;
 }
 
-static int record_custom_final_draws(VkCommandBuffer command) {
+static int record_custom_final_draws(VkCommandBuffer command,const DrasticRuntimeConfig* config) {
   if (!g_custom.valid || !g_custom.shader.pass_count) return 0;
   const int pass_index = g_custom.shader.pass_count - 1;
   const DrasticCustomPass *pass = &g_custom.shader.passes[pass_index];
@@ -2130,6 +2130,8 @@ static int record_custom_final_draws(VkCommandBuffer command) {
                        VK_SHADER_STAGE_VERTEX_BIT |
                            VK_SHADER_STAGE_FRAGMENT_BIT,
                        0, sizeof(parameters), &parameters);
+    const float blend[4]={0,0,0,config->screen_opacity[draw->screen]};
+    vkCmdSetBlendConstants(command,blend);
     vkCmdDraw(command, 6, 1, draw->first_vertex, 0);
   }
   return 1;
@@ -2162,10 +2164,7 @@ static int record_commands(VkCommandBuffer command, uint32_t image_index,
   }
   if (!record_filter_chains(command, config)) return 0;
 
-  const VkClearValue clear = {.color = {{
-      (float)((config->background >> 16) & 0xff) / 255.0f,
-      (float)((config->background >> 8) & 0xff) / 255.0f,
-      (float)(config->background & 0xff) / 255.0f, 1.0f}}};
+  const VkClearValue clear = {.color = {{0.0f, 0.0f, 0.0f, 1.0f}}};
   const VkRenderPassBeginInfo render_begin = {
     .sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
     .renderPass = g_render_pass,
@@ -2176,7 +2175,7 @@ static int record_commands(VkCommandBuffer command, uint32_t image_index,
   };
   vkCmdBeginRenderPass(command, &render_begin, VK_SUBPASS_CONTENTS_INLINE);
   if (config->video_filter == DRASTIC_FILTER_CUSTOM &&
-      !record_custom_final_draws(command)) {
+      !record_custom_final_draws(command,config)) {
     vkCmdEndRenderPass(command);
     return 0;
   }
@@ -2200,22 +2199,6 @@ static int record_commands(VkCommandBuffer command, uint32_t image_index,
                        VK_SHADER_STAGE_FRAGMENT_BIT, 0,
                        sizeof(draw->parameters), &draw->parameters);
     vkCmdDraw(command, draw->vertex_count, 1, draw->first_vertex, 0);
-  }
-  if (drastic_vk_overlay_hook) {
-    const DrasticVkOverlayContext overlay_context = {
-      .instance = g_instance,
-      .physical_device = g_physical,
-      .device = g_device,
-      .queue = g_queue,
-      .queue_family = g_queue_family,
-      .render_pass = g_render_pass,
-      .command_buffer = command,
-      .format = g_format,
-      .image_count = g_image_count,
-      .width = g_extent.width,
-      .height = g_extent.height,
-    };
-    drastic_vk_overlay_hook(&overlay_context);
   }
   vkCmdEndRenderPass(command);
   return vk_ok(vkEndCommandBuffer(command));
@@ -2277,7 +2260,7 @@ bool drastic_renderer_init(const DrasticRuntimeConfig *config) {
   /* LSFG owns presentation pacing and needs its larger swapchain. Keep the
    * native low-latency path mutually exclusive for the lifetime of this
    * renderer, including when LSFG is toggled from the in-game overlay. */
-  g_low_latency = config && config->vulkan_low_latency &&
+  g_low_latency = config && config->low_latency &&
                   !lsfg_launch_enabled;
   __atomic_store_n(&g_lsfg_enabled_requested, 0, __ATOMIC_RELEASE);
   __atomic_store_n(&g_lsfg_runtime_available, 0, __ATOMIC_RELEASE);
@@ -2294,9 +2277,9 @@ bool drastic_renderer_init(const DrasticRuntimeConfig *config) {
   const VkApplicationInfo application = {
     .sType = VK_STRUCTURE_TYPE_APPLICATION_INFO,
     .pApplicationName = "DrasticDS_nx",
-    .applicationVersion = VK_MAKE_VERSION(1, 1, 0),
+    .applicationVersion = VK_MAKE_VERSION(1, 2, 0),
     .pEngineName = "Drastic Switch wrapper",
-    .engineVersion = VK_MAKE_VERSION(1, 1, 0),
+    .engineVersion = VK_MAKE_VERSION(1, 2, 0),
     .apiVersion = VK_API_VERSION_1_1,
   };
   const VkInstanceCreateInfo instance_info = {
@@ -2369,6 +2352,14 @@ bool drastic_renderer_init(const DrasticRuntimeConfig *config) {
       return false;
   }
   return true;
+}
+
+int drastic_vk_copy_previews(uint32_t *pixels) {
+  if(!g_core_pixels || !g_ds_width || !g_ds_height)return 0;
+  for(unsigned i=0;i<2;++i)for(unsigned y=0;y<192;++y)for(unsigned x=0;x<256;++x) {
+    pixels[(i*192+y)*256+x]=g_core_pixels[(i*g_ds_height+y*g_ds_height/192)*g_ds_width+x*g_ds_width/256];
+  }
+  return 1;
 }
 
 static void stage_screen_pixels(uint8_t *destination,
@@ -2561,6 +2552,10 @@ void drastic_renderer_present(const DrasticRuntimeConfig *config,
     if (present_result != VK_SUCCESS &&
         present_result != VK_SUBOPTIMAL_KHR)
       return;
+  }
+  if (consume_core_frame) {
+    saltynx_set_resolution(g_ds_width, g_ds_height);
+    saltynx_frame(3);
   }
   g_frames++;
 }

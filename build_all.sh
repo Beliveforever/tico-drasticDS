@@ -119,6 +119,11 @@ fi
   echo "glslangValidator is required to compile the Vulkan filters." >&2
   exit 1
 }
+UAM=${UAM:-$(command -v uam || true)}
+[[ -n "$UAM" && -x "$UAM" ]] || {
+  echo "uam (devkitPro tools) is required to compile the native Deko3D shaders." >&2
+  exit 1
+}
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/drasticds-nx.XXXXXX")"
 cleanup() {
@@ -131,6 +136,8 @@ DFX_STAGE="$WORK/dfx"
 mkdir -p "$ROMFS_STAGE" "$DFX_STAGE"
 cp -f "$APP/launcher/romfs/logo.png" "$ROMFS_STAGE/logo.png"
 cp -f "$APP/launcher/icon.jpg" "$ROMFS_STAGE/forwarder-icon.jpg"
+mkdir -p "$ROMFS_STAGE/icons"
+cp -f "$APP/launcher/romfs/icons/"* "$ROMFS_STAGE/icons/"
 
 echo "==== clean previous outputs ===="
 make -C "$APP" clean >/dev/null
@@ -140,6 +147,8 @@ make -C "$APP/launcher/fwd" clean >/dev/null
 echo "==== Drastic Android post-FX programs ===="
 "$PYTHON3" "$APP/tools/build_dfx.py" \
   --source "$DFX_SOURCE" --output "$DFX_STAGE" --glslang "$GLSLANG"
+"$PYTHON3" "$APP/tools/build_deko3d.py" \
+  --source "$DFX_SOURCE" --output "$DFX_STAGE" --uam "$UAM"
 dfx_args=(DFX_GENERATED="$DFX_STAGE")
 
 DEPS_BUILD="$BUILD_CACHE/storage"
@@ -189,9 +198,15 @@ storage_include_args=(
   LIBUSBHSFS_INCLUDE="$LIBUSBHSFS_INCLUDE_DIR"
 )
 
-echo "==== unified DraStic host: Vulkan + NVC0 + Zink ===="
+DEKO_DEPS="$BUILD_CACHE/deko-deps"
+echo "==== native Deko3D LSFG dependencies ===="
+cmake -S "$APP/source/deko_compiler" -B "$DEKO_DEPS" -G Ninja \
+  -DCMAKE_TOOLCHAIN_FILE="$DEVKITPRO/cmake/Switch.cmake" -DCMAKE_BUILD_TYPE=Release
+cmake --build "$DEKO_DEPS" --parallel "$JOBS"
+
+echo "==== unified DraStic host: Deko3D + Vulkan + NVC0 + Zink ===="
 make -C "$APP" -j"$JOBS" "${storage_include_args[@]}" \
-  "${dfx_args[@]}" MESA_SDK="$MESA_SDK"
+  "${dfx_args[@]}" MESA_SDK="$MESA_SDK" DEKO_DEPS="$DEKO_DEPS"
 
 echo "==== assemble temporary ROMFS ===="
 mkdir -p "$ROMFS_STAGE/cores" "$ROMFS_STAGE/emu" "$ROMFS_STAGE/res"
@@ -208,19 +223,51 @@ cp -f "$BUNDLED_CHEAT_LICENSE/NOTICE.md" \
 cp -f "$BUNDLED_CHEAT_LICENSE/COPYING" \
   "$ROMFS_STAGE/licenses/nds-i-cheat-databases/COPYING"
 
-echo "==== bundled custom shaders: $BUNDLED_SHADER_COUNT (OpenGL + Vulkan) ===="
+echo "==== bundled custom shaders: $BUNDLED_SHADER_COUNT (OpenGL + Vulkan + Deko3D) ===="
 mkdir -p "$ROMFS_STAGE/shaders"
 cp -a "$BUNDLED_SHADER_SOURCE/." "$ROMFS_STAGE/shaders/"
+mkdir -p "$ROMFS_STAGE/backgrounds/licenses/pocketarch"
+cp -f "$APP/third_party/backgrounds/pngkey-ds/Nintendo-DS.png" "$ROMFS_STAGE/backgrounds/Nintendo DS.png"
+cp -f "$APP/third_party/backgrounds/pngkey-ds/Nintendo-DS.png.layout" "$ROMFS_STAGE/backgrounds/Nintendo DS.png.layout"
+cp -f "$APP/third_party/backgrounds/pngkey-ds/NOTICE.md" "$ROMFS_STAGE/backgrounds/licenses/PNGkey-DS-NOTICE.md"
+mkdir -p "$ROMFS_STAGE/backgrounds/lnkd"
+cp -f "$APP/third_party/backgrounds/lnkd/"*.png "$APP/third_party/backgrounds/lnkd/"*.layout "$ROMFS_STAGE/backgrounds/lnkd/"
+cp -f "$APP/third_party/backgrounds/lnkd/NOTICE.md" "$ROMFS_STAGE/backgrounds/licenses/lnkd-NOTICE.md"
+cp -f "$APP/third_party/backgrounds/NOTICE.md" "$ROMFS_STAGE/backgrounds/NOTICE.md"
+cp -f "$APP/third_party/backgrounds/pocketarch/LICENSE" "$ROMFS_STAGE/backgrounds/licenses/pocketarch/LICENSE"
 "$PYTHON3" "$APP/tools/compile_custom_shader.py" \
-  "$ROMFS_STAGE/shaders" --glslang "$GLSLANG"
+  "$ROMFS_STAGE/shaders" --glslang "$GLSLANG" --uam "$UAM"
 
 echo "==== forwarder stub ===="
 make -C "$APP/launcher/fwd" clean OUT="$ROMFS_STAGE/fwd" >/dev/null
 make -C "$APP/launcher/fwd" -j"$JOBS" OUT="$ROMFS_STAGE/fwd"
 
 echo "==== SDL2 launcher ===="
+# devkitPro's SDL2 is built against stock switch-mesa 20.1.0, which a unified Mesa SDK installed over portlibs/switch
+# replaces: the launcher links the package from the pacman cache instead.
+MESA20_STAGE="$BUILD_CACHE/launcher_mesa20"
+MESA20_ROOT="$MESA20_STAGE/opt/devkitpro/portlibs/switch"
+MESA20_PACKAGE="${LAUNCHER_MESA20_PACKAGE:-}"
+if [[ -z "$MESA20_PACKAGE" ]]; then
+  shopt -s nullglob
+  mesa20_packages=(/var/cache/pacman/pkg/switch-mesa-20.1.0-*.pkg.tar.zst)
+  shopt -u nullglob
+  if ((${#mesa20_packages[@]})); then
+    MESA20_PACKAGE="${mesa20_packages[${#mesa20_packages[@]}-1]}"
+  fi
+fi
+if [[ -n "$MESA20_PACKAGE" && -f "$MESA20_PACKAGE" ]]; then
+  mkdir -p "$MESA20_STAGE"
+  tar -xf "$MESA20_PACKAGE" -C "$MESA20_STAGE"
+elif grep -q '^Version: 20\.1\.0' "$DEVKITPRO/portlibs/switch/lib/pkgconfig/glesv2.pc" 2>/dev/null; then
+  MESA20_ROOT="$DEVKITPRO/portlibs/switch"
+else
+  echo "Stock switch-mesa 20.1.0 is required for the SDL launcher." >&2
+  echo "Cache it with: dkp-pacman -Sw switch-mesa" >&2
+  exit 1
+fi
 make -C "$APP/launcher" -j"$JOBS" "${storage_include_args[@]}" \
-  ROMFS_DIR="$ROMFS_STAGE"
+  ROMFS_DIR="$ROMFS_STAGE" LAUNCHER_MESA20_ROOT="$MESA20_ROOT"
 mv -f "$APP/launcher/DrasticDS.nro" "$WORK/DrasticDS.nro"
 make -C "$APP/launcher" clean >/dev/null
 make -C "$APP/launcher/fwd" clean OUT="$ROMFS_STAGE/fwd" >/dev/null
@@ -234,4 +281,4 @@ echo "Done. Copy this one file to the SD card:"
 ls -la "$APP/DrasticDS.nro"
 echo
 echo "The launcher creates sdmc:/switch/drastic/, extracts one unified host on demand,"
-echo "and selects Vulkan, native OpenGL or Zink at runtime."
+echo "and selects Deko3D, Vulkan, native OpenGL or Zink at runtime."

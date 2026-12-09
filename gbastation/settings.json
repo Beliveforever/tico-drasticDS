@@ -1,0 +1,2125 @@
+{
+  "core_id": "drastic",
+  "display_name": "DraStic",
+  "tabs": [
+    {
+      "name": "显示",
+      "sections": [
+        {
+          "title": "显示",
+          "options": [
+            {
+              "key": "Wrapper/Renderer",
+              "label": "渲染后端（重启生效）",
+              "default": "deko3d",
+              "type": "enum",
+              "choices": [
+                {
+                  "value": "deko3d",
+                  "label": "deko3d"
+                },
+                {
+                  "value": "vk",
+                  "label": "Vulkan"
+                },
+                {
+                  "value": "gl",
+                  "label": "OpenGL"
+                },
+                {
+                  "value": "zink",
+                  "label": "Zink"
+                }
+              ]
+            },
+            {
+              "key": "Wrapper/Layout",
+              "label": "双屏布局",
+              "default": "horizontal",
+              "type": "enum",
+              "choices": [
+                {
+                  "value": "vertical",
+                  "label": "上下"
+                },
+                {
+                  "value": "horizontal",
+                  "label": "并排"
+                },
+                {
+                  "value": "top",
+                  "label": "仅上屏"
+                },
+                {
+                  "value": "bottom",
+                  "label": "仅下屏"
+                },
+                {
+                  "value": "hybrid_top",
+                  "label": "上屏优先"
+                },
+                {
+                  "value": "hybrid_bottom",
+                  "label": "下屏优先"
+                },
+                {
+                  "value": "custom",
+                  "label": "自定义"
+                }
+              ]
+            },
+            {
+              "key": "Wrapper/SwapScreens",
+              "label": "交换上下屏",
+              "default": "false",
+              "type": "enum",
+              "choices": [
+                {
+                  "value": "true",
+                  "label": "开启"
+                },
+                {
+                  "value": "false",
+                  "label": "关闭"
+                }
+              ]
+            },
+            {
+              "key": "Wrapper/Rotation",
+              "label": "显示方向",
+              "default": "0",
+              "type": "enum",
+              "choices": [
+                {
+                  "value": "0",
+                  "label": "0°"
+                },
+                {
+                  "value": "1",
+                  "label": "90°"
+                },
+                {
+                  "value": "2",
+                  "label": "180°"
+                },
+                {
+                  "value": "3",
+                  "label": "270°"
+                }
+              ]
+            },
+            {
+              "key": "Wrapper/ScreenGap",
+              "label": "双屏间距",
+              "default": 8,
+              "type": "int",
+              "min": 0,
+              "max": 128,
+              "step": 1
+            },
+            {
+              "key": "Wrapper/IntegerScale",
+              "label": "整数缩放",
+              "default": "false",
+              "type": "enum",
+              "choices": [
+                {
+                  "value": "true",
+                  "label": "开启"
+                },
+                {
+                  "value": "false",
+                  "label": "关闭"
+                }
+              ]
+            },
+            {
+              "key": "Wrapper/LowLatency",
+              "label": "低延迟呈现",
+              "default": "true",
+              "type": "enum",
+              "choices": [
+                {
+                  "value": "true",
+                  "label": "开启"
+                },
+                {
+                  "value": "false",
+                  "label": "关闭"
+                }
+              ]
+            },
+            {
+              "key": "Wrapper/VideoFilter",
+              "label": "视频滤镜",
+              "default": "nearest",
+              "type": "enum",
+              "choices": [
+                {
+                  "value": "nearest",
+                  "label": "nearest"
+                },
+                {
+                  "value": "linear",
+                  "label": "linear"
+                },
+                {
+                  "value": "quilez",
+                  "label": "quilez"
+                },
+                {
+                  "value": "scanline",
+                  "label": "scanline"
+                },
+                {
+                  "value": "scale2x",
+                  "label": "scale2x"
+                },
+                {
+                  "value": "hq2x",
+                  "label": "hq2x"
+                },
+                {
+                  "value": "fxaa",
+                  "label": "fxaa"
+                },
+                {
+                  "value": "fxaa_hq",
+                  "label": "fxaa_hq"
+                },
+                {
+                  "value": "smaa",
+                  "label": "smaa"
+                },
+                {
+                  "value": "custom",
+                  "label": "自定义"
+                }
+              ]
+            },
+            {
+              "key": "Wrapper/CustomShader",
+              "label": "自定义着色器路径",
+              "default": "",
+              "type": "string",
+              "max_length": 767
+            },
+            {
+              "key": "Wrapper/Background",
+              "label": "边框图片路径",
+              "default": "",
+              "type": "string",
+              "max_length": 767
+            },
+            {
+              "key": "Wrapper/BackgroundFit",
+              "label": "边框缩放方式",
+              "default": "contain",
+              "type": "enum",
+              "choices": [
+                {
+                  "value": "contain",
+                  "label": "contain"
+                },
+                {
+                  "value": "fill",
+                  "label": "fill"
+                },
+                {
+                  "value": "stretch",
+                  "label": "stretch"
+                }
+              ]
+            },
+            {
+              "key": "Wrapper/LSFGEnabled",
+              "label": "启用 LSFG 补帧（需 Lossless.dll，重启生效）",
+              "default": "false",
+              "type": "enum",
+              "choices": [
+                {
+                  "value": "true",
+                  "label": "开启"
+                },
+                {
+                  "value": "false",
+                  "label": "关闭"
+                }
+              ]
+            },
+            {
+              "key": "Wrapper/LSFGFlowScale",
+              "label": "光流分辨率",
+              "default": "0.25",
+              "type": "enum",
+              "choices": [
+                {
+                  "value": "0.25",
+                  "label": "0.25"
+                },
+                {
+                  "value": "0.5",
+                  "label": "0.5"
+                }
+              ]
+            },
+            {
+              "key": "Wrapper/LSFGPerformance",
+              "label": "补帧性能模式",
+              "default": "true",
+              "type": "enum",
+              "choices": [
+                {
+                  "value": "true",
+                  "label": "开启"
+                },
+                {
+                  "value": "false",
+                  "label": "关闭"
+                }
+              ]
+            },
+            {
+              "key": "Wrapper/CustomAspectLock",
+              "label": "锁定双屏宽高比",
+              "default": "true",
+              "type": "enum",
+              "choices": [
+                {
+                  "value": "true",
+                  "label": "开启"
+                },
+                {
+                  "value": "false",
+                  "label": "关闭"
+                }
+              ]
+            },
+            {
+              "key": "Drastic/ShowFPS",
+              "label": "显示帧率",
+              "default": "false",
+              "type": "enum",
+              "choices": [
+                {
+                  "value": "true",
+                  "label": "开启"
+                },
+                {
+                  "value": "false",
+                  "label": "关闭"
+                }
+              ]
+            },
+            {
+              "key": "Drastic/Threaded3D",
+              "label": "多线程 3D",
+              "default": "true",
+              "type": "enum",
+              "choices": [
+                {
+                  "value": "true",
+                  "label": "开启"
+                },
+                {
+                  "value": "false",
+                  "label": "关闭"
+                }
+              ]
+            },
+            {
+              "key": "Drastic/Use16BitColor",
+              "label": "使用 16 位色彩",
+              "default": "false",
+              "type": "enum",
+              "choices": [
+                {
+                  "value": "true",
+                  "label": "开启"
+                },
+                {
+                  "value": "false",
+                  "label": "关闭"
+                }
+              ]
+            },
+            {
+              "key": "Drastic/FixMainEngineScreen",
+              "label": "修正主引擎画面",
+              "default": "false",
+              "type": "enum",
+              "choices": [
+                {
+                  "value": "true",
+                  "label": "开启"
+                },
+                {
+                  "value": "false",
+                  "label": "关闭"
+                }
+              ]
+            },
+            {
+              "key": "Drastic/DisableEdgeMarking",
+              "label": "关闭边缘标记",
+              "default": "false",
+              "type": "enum",
+              "choices": [
+                {
+                  "value": "true",
+                  "label": "开启"
+                },
+                {
+                  "value": "false",
+                  "label": "关闭"
+                }
+              ]
+            },
+            {
+              "key": "Drastic/Hires3D",
+              "label": "高分辨率 3D",
+              "default": "false",
+              "type": "enum",
+              "choices": [
+                {
+                  "value": "true",
+                  "label": "开启"
+                },
+                {
+                  "value": "false",
+                  "label": "关闭"
+                }
+              ]
+            },
+            {
+              "key": "Drastic/Blend",
+              "label": "帧混合",
+              "default": "false",
+              "type": "enum",
+              "choices": [
+                {
+                  "value": "true",
+                  "label": "开启"
+                },
+                {
+                  "value": "false",
+                  "label": "关闭"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "title": "自定义双屏坐标",
+          "options": [
+            {
+              "key": "Wrapper/CustomTopX",
+              "label": "上屏横坐标",
+              "default": 0.03,
+              "type": "float",
+              "min": 0,
+              "max": 0.95,
+              "step": 0.01
+            },
+            {
+              "key": "Wrapper/CustomTopY",
+              "label": "上屏纵坐标",
+              "default": 0.20666667,
+              "type": "float",
+              "min": 0,
+              "max": 0.95,
+              "step": 0.01
+            },
+            {
+              "key": "Wrapper/CustomTopW",
+              "label": "上屏宽度",
+              "default": 0.44,
+              "type": "float",
+              "min": 0.05,
+              "max": 1,
+              "step": 0.01
+            },
+            {
+              "key": "Wrapper/CustomTopH",
+              "label": "上屏高度",
+              "default": 0.58666667,
+              "type": "float",
+              "min": 0.05,
+              "max": 1,
+              "step": 0.01
+            },
+            {
+              "key": "Wrapper/CustomTopOpacity",
+              "label": "上屏不透明度（%）",
+              "type": "int",
+              "default": 100,
+              "min": 0,
+              "max": 100,
+              "step": 1
+            },
+            {
+              "key": "Wrapper/CustomBottomX",
+              "label": "下屏横坐标",
+              "default": 0.53,
+              "type": "float",
+              "min": 0,
+              "max": 0.95,
+              "step": 0.01
+            },
+            {
+              "key": "Wrapper/CustomBottomY",
+              "label": "下屏纵坐标",
+              "default": 0.20666667,
+              "type": "float",
+              "min": 0,
+              "max": 0.95,
+              "step": 0.01
+            },
+            {
+              "key": "Wrapper/CustomBottomW",
+              "label": "下屏宽度",
+              "default": 0.44,
+              "type": "float",
+              "min": 0.05,
+              "max": 1,
+              "step": 0.01
+            },
+            {
+              "key": "Wrapper/CustomBottomH",
+              "label": "下屏高度",
+              "default": 0.58666667,
+              "type": "float",
+              "min": 0.05,
+              "max": 1,
+              "step": 0.01
+            },
+            {
+              "key": "Wrapper/CustomBottomOpacity",
+              "label": "下屏不透明度（%）",
+              "type": "int",
+              "default": 100,
+              "min": 0,
+              "max": 100,
+              "step": 1
+            }
+          ]
+        }
+      ],
+      "pausePage": "display"
+    },
+    {
+      "name": "模拟与存档",
+      "sections": [
+        {
+          "title": "模拟与存档",
+          "options": [
+            {
+              "key": "Wrapper/StateSlot",
+              "label": "快速存读档槽位",
+              "default": 0,
+              "type": "int",
+              "min": 0,
+              "max": 9,
+              "step": 1
+            },
+            {
+              "key": "Drastic/FrameskipValue",
+              "label": "跳帧数",
+              "default": 0,
+              "type": "int",
+              "min": 0,
+              "max": 9,
+              "step": 1
+            },
+            {
+              "key": "Drastic/FrameskipType",
+              "label": "跳帧模式",
+              "default": 0,
+              "type": "int",
+              "min": 0,
+              "max": 3,
+              "step": 1
+            },
+            {
+              "key": "Drastic/FrameskipSafe",
+              "label": "安全跳帧",
+              "default": "false",
+              "type": "enum",
+              "choices": [
+                {
+                  "value": "true",
+                  "label": "开启"
+                },
+                {
+                  "value": "false",
+                  "label": "关闭"
+                }
+              ]
+            },
+            {
+              "key": "Drastic/FastForwardSpeed",
+              "label": "快进速度",
+              "default": 2,
+              "type": "int",
+              "min": 0,
+              "max": 5,
+              "step": 1
+            },
+            {
+              "key": "Drastic/CpuThreads",
+              "label": "CPU 线程数",
+              "default": 3,
+              "type": "int",
+              "min": 1,
+              "max": 3,
+              "step": 1
+            },
+            {
+              "key": "Drastic/Slot2Type",
+              "label": "Slot-2 外设",
+              "default": 1,
+              "type": "int",
+              "min": 0,
+              "max": 5,
+              "step": 1
+            },
+            {
+              "key": "Drastic/CheatsEnabled",
+              "label": "启用金手指",
+              "default": "true",
+              "type": "enum",
+              "choices": [
+                {
+                  "value": "true",
+                  "label": "开启"
+                },
+                {
+                  "value": "false",
+                  "label": "关闭"
+                }
+              ]
+            },
+            {
+              "key": "Drastic/BackupInSavestates",
+              "label": "即时存档包含电池存档",
+              "default": "true",
+              "type": "enum",
+              "choices": [
+                {
+                  "value": "true",
+                  "label": "开启"
+                },
+                {
+                  "value": "false",
+                  "label": "关闭"
+                }
+              ]
+            },
+            {
+              "key": "Drastic/IgnoreGamecardLimit",
+              "label": "忽略卡带容量限制",
+              "default": "false",
+              "type": "enum",
+              "choices": [
+                {
+                  "value": "true",
+                  "label": "开启"
+                },
+                {
+                  "value": "false",
+                  "label": "关闭"
+                }
+              ]
+            },
+            {
+              "key": "Drastic/AutoTrim",
+              "label": "自动裁剪 ROM",
+              "default": "false",
+              "type": "enum",
+              "choices": [
+                {
+                  "value": "true",
+                  "label": "开启"
+                },
+                {
+                  "value": "false",
+                  "label": "关闭"
+                }
+              ]
+            },
+            {
+              "key": "Drastic/LuaEnabled",
+              "label": "启用 Lua 脚本",
+              "default": "true",
+              "type": "enum",
+              "choices": [
+                {
+                  "value": "true",
+                  "label": "开启"
+                },
+                {
+                  "value": "false",
+                  "label": "关闭"
+                }
+              ]
+            },
+            {
+              "key": "Drastic/PreloadRoms",
+              "label": "预加载 ROM",
+              "default": "true",
+              "type": "enum",
+              "choices": [
+                {
+                  "value": "true",
+                  "label": "开启"
+                },
+                {
+                  "value": "false",
+                  "label": "关闭"
+                }
+              ]
+            },
+            {
+              "key": "Drastic/RawSaveFormat",
+              "label": "原始存档格式",
+              "default": "false",
+              "type": "enum",
+              "choices": [
+                {
+                  "value": "true",
+                  "label": "开启"
+                },
+                {
+                  "value": "false",
+                  "label": "关闭"
+                }
+              ]
+            },
+            {
+              "key": "Drastic/AutosaveInterval",
+              "label": "自动存档间隔（秒）",
+              "default": 300,
+              "type": "int",
+              "min": 0,
+              "max": 3600,
+              "step": 1
+            },
+            {
+              "key": "Wrapper/FastForwardMode",
+              "label": "快进触发方式",
+              "default": "hold",
+              "type": "enum",
+              "choices": [
+                {
+                  "value": "hold",
+                  "label": "hold"
+                },
+                {
+                  "value": "toggle",
+                  "label": "toggle"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "声音与麦克风",
+      "sections": [
+        {
+          "title": "声音与麦克风",
+          "options": [
+            {
+              "key": "Wrapper/Volume",
+              "label": "主音量",
+              "default": 100,
+              "type": "int",
+              "min": 0,
+              "max": 100,
+              "step": 1
+            },
+            {
+              "key": "Wrapper/MicrophoneSource",
+              "label": "麦克风来源",
+              "default": "noise",
+              "type": "enum",
+              "choices": [
+                {
+                  "value": "noise",
+                  "label": "noise"
+                },
+                {
+                  "value": "external",
+                  "label": "external"
+                }
+              ]
+            },
+            {
+              "key": "Drastic/AudioLatency",
+              "label": "音频延迟",
+              "default": 2,
+              "type": "int",
+              "min": 0,
+              "max": 3,
+              "step": 1
+            },
+            {
+              "key": "Drastic/MicLevel",
+              "label": "麦克风增益",
+              "default": 1,
+              "type": "int",
+              "min": 0,
+              "max": 3,
+              "step": 1
+            },
+            {
+              "key": "Drastic/SoundEnabled",
+              "label": "游戏声音",
+              "default": "true",
+              "type": "enum",
+              "choices": [
+                {
+                  "value": "true",
+                  "label": "开启"
+                },
+                {
+                  "value": "false",
+                  "label": "关闭"
+                }
+              ]
+            },
+            {
+              "key": "Drastic/MicEnabled",
+              "label": "启用麦克风",
+              "default": "true",
+              "type": "enum",
+              "choices": [
+                {
+                  "value": "true",
+                  "label": "开启"
+                },
+                {
+                  "value": "false",
+                  "label": "关闭"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "输入与快捷键",
+      "sections": [
+        {
+          "title": "输入与快捷键",
+          "options": [
+            {
+              "key": "Wrapper/Vibration",
+              "label": "震动反馈",
+              "default": "true",
+              "type": "enum",
+              "choices": [
+                {
+                  "value": "true",
+                  "label": "开启"
+                },
+                {
+                  "value": "false",
+                  "label": "关闭"
+                }
+              ]
+            },
+            {
+              "key": "Wrapper/Motion",
+              "label": "体感输入",
+              "default": "true",
+              "type": "enum",
+              "choices": [
+                {
+                  "value": "true",
+                  "label": "开启"
+                },
+                {
+                  "value": "false",
+                  "label": "关闭"
+                }
+              ]
+            },
+            {
+              "key": "Wrapper/AnalogDpad",
+              "label": "摇杆模拟方向键",
+              "default": "true",
+              "type": "enum",
+              "choices": [
+                {
+                  "value": "true",
+                  "label": "开启"
+                },
+                {
+                  "value": "false",
+                  "label": "关闭"
+                }
+              ]
+            },
+            {
+              "key": "Wrapper/AnalogDeadzone",
+              "label": "摇杆死区（%）",
+              "default": 35,
+              "type": "int",
+              "min": 5,
+              "max": 80,
+              "step": 1
+            },
+            {
+              "key": "Wrapper/StylusMode",
+              "label": "触笔模式",
+              "default": "stick",
+              "type": "enum",
+              "choices": [
+                {
+                  "value": "off",
+                  "label": "off"
+                },
+                {
+                  "value": "stick",
+                  "label": "stick"
+                },
+                {
+                  "value": "motion",
+                  "label": "motion"
+                }
+              ]
+            },
+            {
+              "key": "Wrapper/MouseStylus",
+              "label": "鼠标控制触笔",
+              "default": "true",
+              "type": "enum",
+              "choices": [
+                {
+                  "value": "true",
+                  "label": "开启"
+                },
+                {
+                  "value": "false",
+                  "label": "关闭"
+                }
+              ]
+            },
+            {
+              "key": "Wrapper/AnalogTouchButton",
+              "label": "触笔按下键",
+              "default": "StickR",
+              "type": "enum",
+              "choices": [
+                {
+                  "value": "None",
+                  "label": "None"
+                },
+                {
+                  "value": "A",
+                  "label": "A"
+                },
+                {
+                  "value": "B",
+                  "label": "B"
+                },
+                {
+                  "value": "X",
+                  "label": "X"
+                },
+                {
+                  "value": "Y",
+                  "label": "Y"
+                },
+                {
+                  "value": "L",
+                  "label": "L"
+                },
+                {
+                  "value": "R",
+                  "label": "R"
+                },
+                {
+                  "value": "ZL",
+                  "label": "ZL"
+                },
+                {
+                  "value": "ZR",
+                  "label": "ZR"
+                },
+                {
+                  "value": "Plus",
+                  "label": "Plus"
+                },
+                {
+                  "value": "Minus",
+                  "label": "Minus"
+                },
+                {
+                  "value": "StickL",
+                  "label": "StickL"
+                },
+                {
+                  "value": "StickR",
+                  "label": "StickR"
+                },
+                {
+                  "value": "Up",
+                  "label": "Up"
+                },
+                {
+                  "value": "Down",
+                  "label": "Down"
+                },
+                {
+                  "value": "Left",
+                  "label": "Left"
+                },
+                {
+                  "value": "Right",
+                  "label": "Right"
+                }
+              ]
+            },
+            {
+              "key": "Wrapper/AnalogStylusSpeed",
+              "label": "摇杆触笔速度",
+              "default": 8,
+              "type": "int",
+              "min": 1,
+              "max": 20,
+              "step": 1
+            },
+            {
+              "key": "Wrapper/MotionStylusSensitivity",
+              "label": "体感触笔灵敏度",
+              "default": 10,
+              "type": "int",
+              "min": 1,
+              "max": 20,
+              "step": 1
+            },
+            {
+              "key": "Drastic/AutoFireSpeed",
+              "label": "连发速度",
+              "default": 2,
+              "type": "int",
+              "min": 0,
+              "max": 7,
+              "step": 1
+            }
+          ]
+        },
+        {
+          "title": "组合键",
+          "options": [
+            {
+              "key": "Wrapper/HotkeyMotionStylusRecenter",
+              "label": "重置体感触笔中心",
+              "default": "L+R+StickR",
+              "type": "string",
+              "max_length": 191
+            },
+            {
+              "key": "Wrapper/HotkeyFastForward",
+              "label": "快进",
+              "default": "ZR",
+              "type": "string",
+              "max_length": 191
+            },
+            {
+              "key": "Wrapper/HotkeyMenu",
+              "label": "打开菜单",
+              "default": "ZR+ZL",
+              "type": "string",
+              "max_length": 191
+            },
+            {
+              "key": "Wrapper/HotkeySwapScreens",
+              "label": "交换上下屏",
+              "default": "ZL",
+              "type": "string",
+              "max_length": 191
+            },
+            {
+              "key": "Wrapper/HotkeyMicrophone",
+              "label": "模拟吹气",
+              "default": "StickL",
+              "type": "string",
+              "max_length": 191
+            },
+            {
+              "key": "Wrapper/HotkeySaveState",
+              "label": "快速存档",
+              "default": "L+R+Minus+Y",
+              "type": "string",
+              "max_length": 191
+            },
+            {
+              "key": "Wrapper/HotkeyLoadState",
+              "label": "快速读档",
+              "default": "L+R+Minus+X",
+              "type": "string",
+              "max_length": 191
+            },
+            {
+              "key": "Wrapper/HotkeyNextSlot",
+              "label": "下一槽位",
+              "default": "L+R+Minus+Up",
+              "type": "string",
+              "max_length": 191
+            },
+            {
+              "key": "Wrapper/HotkeyPreviousSlot",
+              "label": "上一槽位",
+              "default": "L+R+Minus+Down",
+              "type": "string",
+              "max_length": 191
+            },
+            {
+              "key": "Wrapper/HotkeyReset",
+              "label": "重置游戏",
+              "default": "L+R+Minus+A",
+              "type": "string",
+              "max_length": 191
+            },
+            {
+              "key": "Wrapper/HotkeyQuit",
+              "label": "退出游戏",
+              "default": "None",
+              "type": "string",
+              "max_length": 191
+            },
+            {
+              "key": "Wrapper/HotkeyAutoFire",
+              "label": "连发",
+              "default": "None",
+              "type": "string",
+              "max_length": 191
+            },
+            {
+              "key": "Wrapper/HotkeyLid",
+              "label": "开合屏幕",
+              "default": "None",
+              "type": "string",
+              "max_length": 191
+            }
+          ]
+        },
+        {
+          "title": "按键映射",
+          "options": [
+            {
+              "key": "Wrapper/Pad/A",
+              "label": "A",
+              "default": "A",
+              "type": "enum",
+              "choices": [
+                {
+                  "value": "None",
+                  "label": "None"
+                },
+                {
+                  "value": "A",
+                  "label": "A"
+                },
+                {
+                  "value": "B",
+                  "label": "B"
+                },
+                {
+                  "value": "X",
+                  "label": "X"
+                },
+                {
+                  "value": "Y",
+                  "label": "Y"
+                },
+                {
+                  "value": "L",
+                  "label": "L"
+                },
+                {
+                  "value": "R",
+                  "label": "R"
+                },
+                {
+                  "value": "ZL",
+                  "label": "ZL"
+                },
+                {
+                  "value": "ZR",
+                  "label": "ZR"
+                },
+                {
+                  "value": "Plus",
+                  "label": "Plus"
+                },
+                {
+                  "value": "Minus",
+                  "label": "Minus"
+                },
+                {
+                  "value": "StickL",
+                  "label": "StickL"
+                },
+                {
+                  "value": "StickR",
+                  "label": "StickR"
+                },
+                {
+                  "value": "Up",
+                  "label": "Up"
+                },
+                {
+                  "value": "Down",
+                  "label": "Down"
+                },
+                {
+                  "value": "Left",
+                  "label": "Left"
+                },
+                {
+                  "value": "Right",
+                  "label": "Right"
+                }
+              ]
+            },
+            {
+              "key": "Wrapper/Pad/B",
+              "label": "B",
+              "default": "B",
+              "type": "enum",
+              "choices": [
+                {
+                  "value": "None",
+                  "label": "None"
+                },
+                {
+                  "value": "A",
+                  "label": "A"
+                },
+                {
+                  "value": "B",
+                  "label": "B"
+                },
+                {
+                  "value": "X",
+                  "label": "X"
+                },
+                {
+                  "value": "Y",
+                  "label": "Y"
+                },
+                {
+                  "value": "L",
+                  "label": "L"
+                },
+                {
+                  "value": "R",
+                  "label": "R"
+                },
+                {
+                  "value": "ZL",
+                  "label": "ZL"
+                },
+                {
+                  "value": "ZR",
+                  "label": "ZR"
+                },
+                {
+                  "value": "Plus",
+                  "label": "Plus"
+                },
+                {
+                  "value": "Minus",
+                  "label": "Minus"
+                },
+                {
+                  "value": "StickL",
+                  "label": "StickL"
+                },
+                {
+                  "value": "StickR",
+                  "label": "StickR"
+                },
+                {
+                  "value": "Up",
+                  "label": "Up"
+                },
+                {
+                  "value": "Down",
+                  "label": "Down"
+                },
+                {
+                  "value": "Left",
+                  "label": "Left"
+                },
+                {
+                  "value": "Right",
+                  "label": "Right"
+                }
+              ]
+            },
+            {
+              "key": "Wrapper/Pad/X",
+              "label": "X",
+              "default": "X",
+              "type": "enum",
+              "choices": [
+                {
+                  "value": "None",
+                  "label": "None"
+                },
+                {
+                  "value": "A",
+                  "label": "A"
+                },
+                {
+                  "value": "B",
+                  "label": "B"
+                },
+                {
+                  "value": "X",
+                  "label": "X"
+                },
+                {
+                  "value": "Y",
+                  "label": "Y"
+                },
+                {
+                  "value": "L",
+                  "label": "L"
+                },
+                {
+                  "value": "R",
+                  "label": "R"
+                },
+                {
+                  "value": "ZL",
+                  "label": "ZL"
+                },
+                {
+                  "value": "ZR",
+                  "label": "ZR"
+                },
+                {
+                  "value": "Plus",
+                  "label": "Plus"
+                },
+                {
+                  "value": "Minus",
+                  "label": "Minus"
+                },
+                {
+                  "value": "StickL",
+                  "label": "StickL"
+                },
+                {
+                  "value": "StickR",
+                  "label": "StickR"
+                },
+                {
+                  "value": "Up",
+                  "label": "Up"
+                },
+                {
+                  "value": "Down",
+                  "label": "Down"
+                },
+                {
+                  "value": "Left",
+                  "label": "Left"
+                },
+                {
+                  "value": "Right",
+                  "label": "Right"
+                }
+              ]
+            },
+            {
+              "key": "Wrapper/Pad/Y",
+              "label": "Y",
+              "default": "Y",
+              "type": "enum",
+              "choices": [
+                {
+                  "value": "None",
+                  "label": "None"
+                },
+                {
+                  "value": "A",
+                  "label": "A"
+                },
+                {
+                  "value": "B",
+                  "label": "B"
+                },
+                {
+                  "value": "X",
+                  "label": "X"
+                },
+                {
+                  "value": "Y",
+                  "label": "Y"
+                },
+                {
+                  "value": "L",
+                  "label": "L"
+                },
+                {
+                  "value": "R",
+                  "label": "R"
+                },
+                {
+                  "value": "ZL",
+                  "label": "ZL"
+                },
+                {
+                  "value": "ZR",
+                  "label": "ZR"
+                },
+                {
+                  "value": "Plus",
+                  "label": "Plus"
+                },
+                {
+                  "value": "Minus",
+                  "label": "Minus"
+                },
+                {
+                  "value": "StickL",
+                  "label": "StickL"
+                },
+                {
+                  "value": "StickR",
+                  "label": "StickR"
+                },
+                {
+                  "value": "Up",
+                  "label": "Up"
+                },
+                {
+                  "value": "Down",
+                  "label": "Down"
+                },
+                {
+                  "value": "Left",
+                  "label": "Left"
+                },
+                {
+                  "value": "Right",
+                  "label": "Right"
+                }
+              ]
+            },
+            {
+              "key": "Wrapper/Pad/L",
+              "label": "L",
+              "default": "L",
+              "type": "enum",
+              "choices": [
+                {
+                  "value": "None",
+                  "label": "None"
+                },
+                {
+                  "value": "A",
+                  "label": "A"
+                },
+                {
+                  "value": "B",
+                  "label": "B"
+                },
+                {
+                  "value": "X",
+                  "label": "X"
+                },
+                {
+                  "value": "Y",
+                  "label": "Y"
+                },
+                {
+                  "value": "L",
+                  "label": "L"
+                },
+                {
+                  "value": "R",
+                  "label": "R"
+                },
+                {
+                  "value": "ZL",
+                  "label": "ZL"
+                },
+                {
+                  "value": "ZR",
+                  "label": "ZR"
+                },
+                {
+                  "value": "Plus",
+                  "label": "Plus"
+                },
+                {
+                  "value": "Minus",
+                  "label": "Minus"
+                },
+                {
+                  "value": "StickL",
+                  "label": "StickL"
+                },
+                {
+                  "value": "StickR",
+                  "label": "StickR"
+                },
+                {
+                  "value": "Up",
+                  "label": "Up"
+                },
+                {
+                  "value": "Down",
+                  "label": "Down"
+                },
+                {
+                  "value": "Left",
+                  "label": "Left"
+                },
+                {
+                  "value": "Right",
+                  "label": "Right"
+                }
+              ]
+            },
+            {
+              "key": "Wrapper/Pad/R",
+              "label": "R",
+              "default": "R",
+              "type": "enum",
+              "choices": [
+                {
+                  "value": "None",
+                  "label": "None"
+                },
+                {
+                  "value": "A",
+                  "label": "A"
+                },
+                {
+                  "value": "B",
+                  "label": "B"
+                },
+                {
+                  "value": "X",
+                  "label": "X"
+                },
+                {
+                  "value": "Y",
+                  "label": "Y"
+                },
+                {
+                  "value": "L",
+                  "label": "L"
+                },
+                {
+                  "value": "R",
+                  "label": "R"
+                },
+                {
+                  "value": "ZL",
+                  "label": "ZL"
+                },
+                {
+                  "value": "ZR",
+                  "label": "ZR"
+                },
+                {
+                  "value": "Plus",
+                  "label": "Plus"
+                },
+                {
+                  "value": "Minus",
+                  "label": "Minus"
+                },
+                {
+                  "value": "StickL",
+                  "label": "StickL"
+                },
+                {
+                  "value": "StickR",
+                  "label": "StickR"
+                },
+                {
+                  "value": "Up",
+                  "label": "Up"
+                },
+                {
+                  "value": "Down",
+                  "label": "Down"
+                },
+                {
+                  "value": "Left",
+                  "label": "Left"
+                },
+                {
+                  "value": "Right",
+                  "label": "Right"
+                }
+              ]
+            },
+            {
+              "key": "Wrapper/Pad/Start",
+              "label": "Start",
+              "default": "Plus",
+              "type": "enum",
+              "choices": [
+                {
+                  "value": "None",
+                  "label": "None"
+                },
+                {
+                  "value": "A",
+                  "label": "A"
+                },
+                {
+                  "value": "B",
+                  "label": "B"
+                },
+                {
+                  "value": "X",
+                  "label": "X"
+                },
+                {
+                  "value": "Y",
+                  "label": "Y"
+                },
+                {
+                  "value": "L",
+                  "label": "L"
+                },
+                {
+                  "value": "R",
+                  "label": "R"
+                },
+                {
+                  "value": "ZL",
+                  "label": "ZL"
+                },
+                {
+                  "value": "ZR",
+                  "label": "ZR"
+                },
+                {
+                  "value": "Plus",
+                  "label": "Plus"
+                },
+                {
+                  "value": "Minus",
+                  "label": "Minus"
+                },
+                {
+                  "value": "StickL",
+                  "label": "StickL"
+                },
+                {
+                  "value": "StickR",
+                  "label": "StickR"
+                },
+                {
+                  "value": "Up",
+                  "label": "Up"
+                },
+                {
+                  "value": "Down",
+                  "label": "Down"
+                },
+                {
+                  "value": "Left",
+                  "label": "Left"
+                },
+                {
+                  "value": "Right",
+                  "label": "Right"
+                }
+              ]
+            },
+            {
+              "key": "Wrapper/Pad/Select",
+              "label": "Select",
+              "default": "Minus",
+              "type": "enum",
+              "choices": [
+                {
+                  "value": "None",
+                  "label": "None"
+                },
+                {
+                  "value": "A",
+                  "label": "A"
+                },
+                {
+                  "value": "B",
+                  "label": "B"
+                },
+                {
+                  "value": "X",
+                  "label": "X"
+                },
+                {
+                  "value": "Y",
+                  "label": "Y"
+                },
+                {
+                  "value": "L",
+                  "label": "L"
+                },
+                {
+                  "value": "R",
+                  "label": "R"
+                },
+                {
+                  "value": "ZL",
+                  "label": "ZL"
+                },
+                {
+                  "value": "ZR",
+                  "label": "ZR"
+                },
+                {
+                  "value": "Plus",
+                  "label": "Plus"
+                },
+                {
+                  "value": "Minus",
+                  "label": "Minus"
+                },
+                {
+                  "value": "StickL",
+                  "label": "StickL"
+                },
+                {
+                  "value": "StickR",
+                  "label": "StickR"
+                },
+                {
+                  "value": "Up",
+                  "label": "Up"
+                },
+                {
+                  "value": "Down",
+                  "label": "Down"
+                },
+                {
+                  "value": "Left",
+                  "label": "Left"
+                },
+                {
+                  "value": "Right",
+                  "label": "Right"
+                }
+              ]
+            },
+            {
+              "key": "Wrapper/Pad/Up",
+              "label": "Up",
+              "default": "Up",
+              "type": "enum",
+              "choices": [
+                {
+                  "value": "None",
+                  "label": "None"
+                },
+                {
+                  "value": "A",
+                  "label": "A"
+                },
+                {
+                  "value": "B",
+                  "label": "B"
+                },
+                {
+                  "value": "X",
+                  "label": "X"
+                },
+                {
+                  "value": "Y",
+                  "label": "Y"
+                },
+                {
+                  "value": "L",
+                  "label": "L"
+                },
+                {
+                  "value": "R",
+                  "label": "R"
+                },
+                {
+                  "value": "ZL",
+                  "label": "ZL"
+                },
+                {
+                  "value": "ZR",
+                  "label": "ZR"
+                },
+                {
+                  "value": "Plus",
+                  "label": "Plus"
+                },
+                {
+                  "value": "Minus",
+                  "label": "Minus"
+                },
+                {
+                  "value": "StickL",
+                  "label": "StickL"
+                },
+                {
+                  "value": "StickR",
+                  "label": "StickR"
+                },
+                {
+                  "value": "Up",
+                  "label": "Up"
+                },
+                {
+                  "value": "Down",
+                  "label": "Down"
+                },
+                {
+                  "value": "Left",
+                  "label": "Left"
+                },
+                {
+                  "value": "Right",
+                  "label": "Right"
+                }
+              ]
+            },
+            {
+              "key": "Wrapper/Pad/Down",
+              "label": "Down",
+              "default": "Down",
+              "type": "enum",
+              "choices": [
+                {
+                  "value": "None",
+                  "label": "None"
+                },
+                {
+                  "value": "A",
+                  "label": "A"
+                },
+                {
+                  "value": "B",
+                  "label": "B"
+                },
+                {
+                  "value": "X",
+                  "label": "X"
+                },
+                {
+                  "value": "Y",
+                  "label": "Y"
+                },
+                {
+                  "value": "L",
+                  "label": "L"
+                },
+                {
+                  "value": "R",
+                  "label": "R"
+                },
+                {
+                  "value": "ZL",
+                  "label": "ZL"
+                },
+                {
+                  "value": "ZR",
+                  "label": "ZR"
+                },
+                {
+                  "value": "Plus",
+                  "label": "Plus"
+                },
+                {
+                  "value": "Minus",
+                  "label": "Minus"
+                },
+                {
+                  "value": "StickL",
+                  "label": "StickL"
+                },
+                {
+                  "value": "StickR",
+                  "label": "StickR"
+                },
+                {
+                  "value": "Up",
+                  "label": "Up"
+                },
+                {
+                  "value": "Down",
+                  "label": "Down"
+                },
+                {
+                  "value": "Left",
+                  "label": "Left"
+                },
+                {
+                  "value": "Right",
+                  "label": "Right"
+                }
+              ]
+            },
+            {
+              "key": "Wrapper/Pad/Left",
+              "label": "Left",
+              "default": "Left",
+              "type": "enum",
+              "choices": [
+                {
+                  "value": "None",
+                  "label": "None"
+                },
+                {
+                  "value": "A",
+                  "label": "A"
+                },
+                {
+                  "value": "B",
+                  "label": "B"
+                },
+                {
+                  "value": "X",
+                  "label": "X"
+                },
+                {
+                  "value": "Y",
+                  "label": "Y"
+                },
+                {
+                  "value": "L",
+                  "label": "L"
+                },
+                {
+                  "value": "R",
+                  "label": "R"
+                },
+                {
+                  "value": "ZL",
+                  "label": "ZL"
+                },
+                {
+                  "value": "ZR",
+                  "label": "ZR"
+                },
+                {
+                  "value": "Plus",
+                  "label": "Plus"
+                },
+                {
+                  "value": "Minus",
+                  "label": "Minus"
+                },
+                {
+                  "value": "StickL",
+                  "label": "StickL"
+                },
+                {
+                  "value": "StickR",
+                  "label": "StickR"
+                },
+                {
+                  "value": "Up",
+                  "label": "Up"
+                },
+                {
+                  "value": "Down",
+                  "label": "Down"
+                },
+                {
+                  "value": "Left",
+                  "label": "Left"
+                },
+                {
+                  "value": "Right",
+                  "label": "Right"
+                }
+              ]
+            },
+            {
+              "key": "Wrapper/Pad/Right",
+              "label": "Right",
+              "default": "Right",
+              "type": "enum",
+              "choices": [
+                {
+                  "value": "None",
+                  "label": "None"
+                },
+                {
+                  "value": "A",
+                  "label": "A"
+                },
+                {
+                  "value": "B",
+                  "label": "B"
+                },
+                {
+                  "value": "X",
+                  "label": "X"
+                },
+                {
+                  "value": "Y",
+                  "label": "Y"
+                },
+                {
+                  "value": "L",
+                  "label": "L"
+                },
+                {
+                  "value": "R",
+                  "label": "R"
+                },
+                {
+                  "value": "ZL",
+                  "label": "ZL"
+                },
+                {
+                  "value": "ZR",
+                  "label": "ZR"
+                },
+                {
+                  "value": "Plus",
+                  "label": "Plus"
+                },
+                {
+                  "value": "Minus",
+                  "label": "Minus"
+                },
+                {
+                  "value": "StickL",
+                  "label": "StickL"
+                },
+                {
+                  "value": "StickR",
+                  "label": "StickR"
+                },
+                {
+                  "value": "Up",
+                  "label": "Up"
+                },
+                {
+                  "value": "Down",
+                  "label": "Down"
+                },
+                {
+                  "value": "Left",
+                  "label": "Left"
+                },
+                {
+                  "value": "Right",
+                  "label": "Right"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "pausePage": "controls"
+    },
+    {
+      "name": "固件与时钟",
+      "sections": [
+        {
+          "title": "固件与时钟",
+          "options": [
+            {
+              "key": "Drastic/RtcSystemTime",
+              "label": "使用系统时间",
+              "default": "true",
+              "type": "enum",
+              "choices": [
+                {
+                  "value": "true",
+                  "label": "开启"
+                },
+                {
+                  "value": "false",
+                  "label": "关闭"
+                }
+              ]
+            },
+            {
+              "key": "Drastic/CustomClockEnable",
+              "label": "启用自定义时钟",
+              "default": "false",
+              "type": "enum",
+              "choices": [
+                {
+                  "value": "true",
+                  "label": "开启"
+                },
+                {
+                  "value": "false",
+                  "label": "关闭"
+                }
+              ]
+            },
+            {
+              "key": "Drastic/CustomClock",
+              "label": "自定义时钟（Unix 时间戳）",
+              "default": "0",
+              "type": "string",
+              "max_length": 767
+            },
+            {
+              "key": "Drastic/FirmwareNickname",
+              "label": "固件昵称",
+              "default": "Switch",
+              "type": "string",
+              "max_length": 31
+            },
+            {
+              "key": "Drastic/FirmwareLanguage",
+              "label": "固件语言",
+              "default": -1,
+              "type": "int",
+              "min": -1,
+              "max": 6,
+              "step": 1
+            },
+            {
+              "key": "Drastic/FirmwareColor",
+              "label": "固件主题颜色",
+              "default": 0,
+              "type": "int",
+              "min": 0,
+              "max": 15,
+              "step": 1
+            },
+            {
+              "key": "Drastic/FirmwareBirthdayMonth",
+              "label": "生日月份",
+              "default": 6,
+              "type": "int",
+              "min": 1,
+              "max": 12,
+              "step": 1
+            },
+            {
+              "key": "Drastic/FirmwareBirthdayDay",
+              "label": "生日日期",
+              "default": 6,
+              "type": "int",
+              "min": 1,
+              "max": 31,
+              "step": 1
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

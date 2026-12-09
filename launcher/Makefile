@@ -25,7 +25,7 @@ ROMFS_DIR	?=	$(CURDIR)/romfs	# build_all.sh overrides this with a temporary dire
 
 APP_TITLE	:=	Drastic DS
 APP_AUTHOR	:=	naga
-APP_VERSION	:=	1.1.2
+APP_VERSION	:=	1.2.2
 
 #---------------------------------------------------------------------------------
 ARCH	:=	-march=armv8-a+crc+crypto -mtune=cortex-a57 -mtp=soft -fPIE
@@ -58,7 +58,16 @@ STORAGE_LIBS := $(STORAGE_BUILD)/_deps/libsmb2-build/lib/libsmb2.a \
 LIBS	:=	$(STORAGE_LIBS) `$(PREFIX)pkg-config --libs $(PKGS)` -lturbojpeg -lz -lGLESv2 -lnx
 
 #---------------------------------------------------------------------------------
-LIBDIRS	:= $(PORTLIBS) $(LIBNX)
+# The launcher links stock switch-mesa 20.1.0, the EGL that devkitPro's SDL2 is built against: build_all.sh stages it
+# from the pacman cache, so a unified Mesa SDK installed over portlibs/switch never reaches the launcher.
+STAGED_MESA20 := $(TOPDIR)/../.drasticds-nx-cache/launcher_mesa20/opt/devkitpro/portlibs/switch
+ifneq ($(wildcard $(STAGED_MESA20)/lib/libGLESv2.a),)
+LAUNCHER_MESA20_ROOT ?= $(STAGED_MESA20)
+else
+LAUNCHER_MESA20_ROOT ?= $(PORTLIBS)
+endif
+
+LIBDIRS	:= $(LAUNCHER_MESA20_ROOT) $(PORTLIBS) $(LIBNX)
 
 #---------------------------------------------------------------------------------
 ifneq ($(BUILD),$(notdir $(CURDIR)))
@@ -74,6 +83,7 @@ export VPATH	:=	$(foreach dir,$(SOURCES),$(CURDIR)/$(dir)) \
 export DEPSDIR	:=	$(CURDIR)/$(BUILD)
 
 CFILES		:=	$(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.c)))
+CFILES          += drastic_background_files.c drastic_background.c drastic_layout.c
 CPPFILES	:=	$(filter-out SwitchStorageBridge.cpp,$(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.cpp))))
 SFILES		:=	$(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.s)))
 BINFILES	:=	$(foreach dir,$(DATA),$(notdir $(wildcard $(dir)/*.*)))

@@ -1,0 +1,31 @@
+{
+  "id": "drastic",
+  "name": "DraStic",
+  "version": "1.0.4",
+  "nro": "woplay-drastic.nro",
+  "settings": "../../config/cores/drastic/settings.json",
+  "displayPresetOptions": [
+    "Wrapper/Layout", "Wrapper/SwapScreens", "Wrapper/Rotation", "Wrapper/ScreenGap", "Wrapper/IntegerScale",
+    "Wrapper/CustomAspectLock", "Wrapper/CustomTopX", "Wrapper/CustomTopY", "Wrapper/CustomTopW",
+    "Wrapper/CustomTopH", "Wrapper/CustomTopOpacity", "Wrapper/CustomBottomX", "Wrapper/CustomBottomY",
+    "Wrapper/CustomBottomW", "Wrapper/CustomBottomH", "Wrapper/CustomBottomOpacity", "Wrapper/VideoFilter"
+  ],
+  "hostSessionVersion": 1,
+  "profileStorageVersion": 1,
+  "userStorageVersion": 1,
+  "stateExtensions": [
+    ".dss"
+  ],
+  "systems": [
+    {
+      "slug": "nds",
+      "title": "Nintendo DS",
+      "short_title": "NDS",
+      "extensions": [
+        ".nds",
+        ".zip",
+        ".rar"
+      ]
+    }
+  ]
+}

@@ -14,8 +14,8 @@
 
 #include "util.h"
 #include "error.h"
-#ifdef DRASTIC_TICO
-#include "tico/tico_entry.h"
+#ifdef WOPLAY_MODULE
+#include "native_game.h"
 #endif
 
 static int g_graphics_active;
@@ -31,6 +31,10 @@ void fatal_error(const char *fmt, ...) {
   va_start(list, fmt);
   vsnprintf(msg, sizeof(msg), fmt, list);
   va_end(list);
+#ifdef WOPLAY_MODULE
+  wo_finish(msg);
+  exit(1);
+#endif
 
   /* consoleInit reclaims VI/framebuffer state and cannot safely run after the
    * Vulkan or EGL renderer owns the display. Return directly to hbmenu
@@ -59,9 +63,6 @@ void fatal_error(const char *fmt, ...) {
   }
 
   consoleExit(NULL);
-#ifdef DRASTIC_TICO
-  tico_queue_return();
-#endif
   /* The failure was displayed; do not ask hbloader to convert it
      into an opaque non-zero-exit user break. */
   exit(0);
