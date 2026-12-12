@@ -217,26 +217,31 @@ static void rebuild(const DrasticRuntimeConfig *config, int pw, int ph) {
   memcpy(g_rects, config->screens, sizeof(g_rects));
   const int width = (g_rotation & 1) ? DRASTIC_OVERLAY_HEIGHT : DRASTIC_OVERLAY_WIDTH;
   const int height = (g_rotation & 1) ? DRASTIC_OVERLAY_WIDTH : DRASTIC_OVERLAY_HEIGHT;
-  float scale_x = g_source ? (float)width / g_source_width : 1;
-  float scale_y = g_source ? (float)height / g_source_height : 1;
-  if (g_fit != 2) scale_x = scale_y = g_fit == 1 ? fmaxf(scale_x, scale_y) : fminf(scale_x, scale_y);
-  const float left = (width - g_source_width * scale_x) * 0.5f;
-  const float top = (height - g_source_height * scale_y) * 0.5f;
   g_background_visible = false;
   if (g_source) {
+    // The composite texture rotates with the HUD. Sample the artwork in
+    // physical display coordinates so it stays in place when drawn.
+    float scale_x = (float)DRASTIC_OVERLAY_WIDTH / g_source_width;
+    float scale_y = (float)DRASTIC_OVERLAY_HEIGHT / g_source_height;
+    if (g_fit != 2) scale_x = scale_y = g_fit == 1 ? fmaxf(scale_x, scale_y) : fminf(scale_x, scale_y);
+    const float left = (DRASTIC_OVERLAY_WIDTH - g_source_width * scale_x) * 0.5f;
+    const float top = (DRASTIC_OVERLAY_HEIGHT - g_source_height * scale_y) * 0.5f;
     int columns[DRASTIC_OVERLAY_WIDTH];
-    for (int x=0;x<width;x++) {
+    int rows[DRASTIC_OVERLAY_HEIGHT];
+    for (int x=0;x<DRASTIC_OVERLAY_WIDTH;x++) {
       const float sx=(x+0.5f-left)/scale_x;
       columns[x]=sx>=0 && sx<g_source_width ? (int)sx : -1;
     }
-    for (int y=0;y<height;y++) {
+    for (int y=0;y<DRASTIC_OVERLAY_HEIGHT;y++) {
       const float sy=(y+0.5f-top)/scale_y;
-      uint32_t *destination=g_background+(size_t)y*width;
-      if (sy<0 || sy>=g_source_height) memset(destination,0,(size_t)width*4);
-      else {
-        const uint32_t *row=g_source+(size_t)(unsigned)sy*g_source_width;
-        for (int x=0;x<width;x++) destination[x]=columns[x]<0 ? 0 : row[columns[x]];
-      }
+      rows[y]=sy>=0 && sy<g_source_height ? (int)sy : -1;
+    }
+    for (int y=0;y<height;y++) for (int x=0;x<width;x++) {
+      float u,v;
+      drastic_rotation_source_to_display(g_rotation,(x+0.5f)/width,(y+0.5f)/height,&u,&v);
+      const int sx=columns[(int)(u*DRASTIC_OVERLAY_WIDTH)];
+      const int sy=rows[(int)(v*DRASTIC_OVERLAY_HEIGHT)];
+      g_background[(size_t)y*width+x]=sx<0 || sy<0 ? 0 : g_source[(size_t)sy*g_source_width+sx];
     }
     clear_image_screens(width,height,pw,ph);
     uint32_t alpha=0;
@@ -268,7 +273,7 @@ static void rebuild(const DrasticRuntimeConfig *config, int pw, int ph) {
 
 const DrasticOverlayFrame *drastic_background_compose(
     const DrasticRuntimeConfig *config, int pw, int ph, const DrasticOverlayFrame *ui) {
-  if (!g_enabled || !g_background || !config || pw <= 0 || ph <= 0 ||
+  if ((ui && ui->menu_rgba) || !g_enabled || !g_background || !config || pw <= 0 || ph <= 0 ||
       config->screen_count < 0 || config->screen_count > 3) return passthrough(ui);
   if (g_panel_width != pw || g_panel_height != ph || g_rotation != config->rotation ||
       g_fit != config->background_fit || g_count != config->screen_count ||

@@ -26,6 +26,7 @@
 #include "drastic_native_frame.h"
 #include "drastic_rotation.h"
 #include "error.h"
+#include "exit_trace.h"
 #include "imports.h"
 #include "ingame_menu.h"
 #include "input_sampler.h"
@@ -356,24 +357,32 @@ static const SwitchButton switch_buttons[] = {
   {"StickL",HidNpadButton_StickL},{"StickR",HidNpadButton_StickR},
   {"Up",HidNpadButton_Up},{"Down",HidNpadButton_Down},
   {"Left",HidNpadButton_Left},{"Right",HidNpadButton_Right},
+  {"LStickUp",HidNpadButton_StickLUp},
+  {"LStickDown",HidNpadButton_StickLDown},
+  {"LStickLeft",HidNpadButton_StickLLeft},
+  {"LStickRight",HidNpadButton_StickLRight},
+  {"RStickUp",HidNpadButton_StickRUp},
+  {"RStickDown",HidNpadButton_StickRDown},
+  {"RStickLeft",HidNpadButton_StickRLeft},
+  {"RStickRight",HidNpadButton_StickRRight},
 };
 
 typedef struct {
   const char *key;
   const char *fallback;
   int ds_mask;
-  u64 switch_mask;
+  DrasticPadBinding switch_mask;
 } DsBinding;
 
 static DsBinding bindings[] = {
-  {"Wrapper/Pad/A","A",DS_A,0},{"Wrapper/Pad/B","B",DS_B,0},
-  {"Wrapper/Pad/X","X",DS_X,0},{"Wrapper/Pad/Y","Y",DS_Y,0},
-  {"Wrapper/Pad/L","L",DS_L,0},{"Wrapper/Pad/R","R",DS_R,0},
-  {"Wrapper/Pad/Start","Plus",DS_START,0},
-  {"Wrapper/Pad/Select","Minus",DS_SELECT,0},
-  {"Wrapper/Pad/Up","Up",DS_UP,0},{"Wrapper/Pad/Down","Down",DS_DOWN,0},
-  {"Wrapper/Pad/Left","Left",DS_LEFT,0},
-  {"Wrapper/Pad/Right","Right",DS_RIGHT,0},
+  {"Wrapper/Pad/A","A",DS_A,{{0},0}},{"Wrapper/Pad/B","B",DS_B,{{0},0}},
+  {"Wrapper/Pad/X","X",DS_X,{{0},0}},{"Wrapper/Pad/Y","Y",DS_Y,{{0},0}},
+  {"Wrapper/Pad/L","L",DS_L,{{0},0}},{"Wrapper/Pad/R","R",DS_R,{{0},0}},
+  {"Wrapper/Pad/Start","Plus",DS_START,{{0},0}},
+  {"Wrapper/Pad/Select","Minus",DS_SELECT,{{0},0}},
+  {"Wrapper/Pad/Up","Up",DS_UP,{{0},0}},{"Wrapper/Pad/Down","Down",DS_DOWN,{{0},0}},
+  {"Wrapper/Pad/Left","Left",DS_LEFT,{{0},0}},
+  {"Wrapper/Pad/Right","Right",DS_RIGHT,{{0},0}},
 };
 
 static u64 button_for_token(const char *token) {
@@ -404,12 +413,26 @@ static u64 buttons_for_combo(const char *combo) {
   return result;
 }
 
+static DrasticPadBinding parse_binding(const char *value) {
+  DrasticPadBinding binding = {0};
+  char text[192];
+  if (!value || strlen(value) >= sizeof(text)) return binding;
+  strcpy(text, value);
+  char *next = NULL;
+  for (char *part = strtok_r(text, "|", &next); part; part = strtok_r(NULL, "|", &next)) {
+    const u64 chord = buttons_for_combo(part);
+    if (chord && binding.count < sizeof(binding.chords) / sizeof(binding.chords[0]))
+      binding.chords[binding.count++] = chord;
+  }
+  return binding;
+}
+
 static int analog_dpad_enabled;
 static int analog_dpad_deadzone;
 
 static void load_bindings(void) {
   for (unsigned index = 0; index < sizeof(bindings) / sizeof(*bindings); index++)
-    bindings[index].switch_mask = button_for_token(
+    bindings[index].switch_mask = parse_binding(
         prefs_get_string(bindings[index].key, bindings[index].fallback));
   analog_dpad_enabled = prefs_get_bool("Wrapper/AnalogDpad", true);
   int percent = prefs_get_int("Wrapper/AnalogDeadzone", 35);
@@ -483,19 +506,19 @@ static void update_rumble(const DrasticRuntimeConfig *config, void *clazz) {
 }
 
 typedef struct {
-  u64 menu;
-  u64 fast_forward;
-  u64 swap_screens;
-  u64 microphone;
-  u64 motion_stylus_recenter;
-  u64 autofire;
-  u64 lid;
-  u64 save_state;
-  u64 load_state;
-  u64 next_slot;
-  u64 previous_slot;
-  u64 reset;
-  u64 quit;
+  DrasticPadBinding menu;
+  DrasticPadBinding fast_forward;
+  DrasticPadBinding swap_screens;
+  DrasticPadBinding microphone;
+  DrasticPadBinding motion_stylus_recenter;
+  DrasticPadBinding autofire;
+  DrasticPadBinding lid;
+  DrasticPadBinding save_state;
+  DrasticPadBinding load_state;
+  DrasticPadBinding next_slot;
+  DrasticPadBinding previous_slot;
+  DrasticPadBinding reset;
+  DrasticPadBinding quit;
 } RuntimeHotkeys;
 
 typedef struct {
@@ -510,7 +533,7 @@ typedef struct {
   int lua_rotation_sent;
   u64 motion_sample_sent;
   int motion_source_sent;
-  u64 analog_touch_button;
+  DrasticPadBinding analog_touch_button;
 } RuntimeControls;
 
 typedef struct {
@@ -520,7 +543,7 @@ typedef struct {
 } RuntimeHud;
 
 static void remove_duplicate_hotkeys(RuntimeHotkeys *hotkeys) {
-  u64 *ordered[] = {
+  DrasticPadBinding *ordered[] = {
     &hotkeys->menu,
     &hotkeys->fast_forward,
     &hotkeys->swap_screens,
@@ -537,13 +560,16 @@ static void remove_duplicate_hotkeys(RuntimeHotkeys *hotkeys) {
   };
   for (unsigned index = 0;
        index < sizeof(ordered) / sizeof(*ordered); index++) {
-    if (!*ordered[index]) continue;
-    for (unsigned earlier = 0; earlier < index; earlier++) {
-      if (*ordered[index] == *ordered[earlier]) {
-        *ordered[index] = 0;
-        break;
-      }
+    DrasticPadBinding *current = ordered[index];
+    unsigned remaining = 0;
+    for (unsigned i = 0; i < current->count; ++i) {
+      bool duplicate = false;
+      for (unsigned earlier = 0; earlier < index; ++earlier)
+        for (unsigned j = 0; j < ordered[earlier]->count; ++j)
+          if (current->chords[i] == ordered[earlier]->chords[j]) duplicate = true;
+      if (!duplicate) current->chords[remaining++] = current->chords[i];
     }
+    current->count = remaining;
   }
 }
 
@@ -577,39 +603,39 @@ static void update_runtime_hud(RuntimeHud *hud,
 }
 
 static void load_runtime_controls(RuntimeControls *controls) {
-  controls->hotkeys.menu = buttons_for_combo(
+  controls->hotkeys.menu = parse_binding(
       prefs_get_string("Wrapper/HotkeyMenu", "ZR+ZL"));
-  controls->hotkeys.fast_forward = buttons_for_combo(
+  controls->hotkeys.fast_forward = parse_binding(
       prefs_get_string("Wrapper/HotkeyFastForward", "ZR"));
-  controls->hotkeys.swap_screens = buttons_for_combo(
+  controls->hotkeys.swap_screens = parse_binding(
       prefs_get_string("Wrapper/HotkeySwapScreens", "ZL"));
-  controls->hotkeys.microphone = buttons_for_combo(
+  controls->hotkeys.microphone = parse_binding(
       prefs_get_string("Wrapper/HotkeyMicrophone", "StickL"));
-  controls->hotkeys.motion_stylus_recenter = buttons_for_combo(
+  controls->hotkeys.motion_stylus_recenter = parse_binding(
       prefs_get_string("Wrapper/HotkeyMotionStylusRecenter",
                        "L+R+StickR"));
-  controls->hotkeys.autofire = buttons_for_combo(
+  controls->hotkeys.autofire = parse_binding(
       prefs_get_string("Wrapper/HotkeyAutoFire", "None"));
-  controls->hotkeys.lid = buttons_for_combo(
+  controls->hotkeys.lid = parse_binding(
       prefs_get_string("Wrapper/HotkeyLid", "None"));
-  controls->hotkeys.save_state = buttons_for_combo(
+  controls->hotkeys.save_state = parse_binding(
       prefs_get_string("Wrapper/HotkeySaveState", "L+R+Minus+Y"));
-  controls->hotkeys.load_state = buttons_for_combo(
+  controls->hotkeys.load_state = parse_binding(
       prefs_get_string("Wrapper/HotkeyLoadState", "L+R+Minus+X"));
-  controls->hotkeys.next_slot = buttons_for_combo(
+  controls->hotkeys.next_slot = parse_binding(
       prefs_get_string("Wrapper/HotkeyNextSlot", "L+R+Minus+Up"));
-  controls->hotkeys.previous_slot = buttons_for_combo(
+  controls->hotkeys.previous_slot = parse_binding(
       prefs_get_string("Wrapper/HotkeyPreviousSlot", "L+R+Minus+Down"));
-  controls->hotkeys.reset = buttons_for_combo(
+  controls->hotkeys.reset = parse_binding(
       prefs_get_string("Wrapper/HotkeyReset", "L+R+Minus+A"));
-  controls->hotkeys.quit = buttons_for_combo(
+  controls->hotkeys.quit = parse_binding(
       prefs_get_string("Wrapper/HotkeyQuit", "None"));
   /* A saved duplicate must never execute two emulator actions. The menu is
    * reserved first, then fast-forward, followed by the remaining hotkeys. */
   remove_duplicate_hotkeys(&controls->hotkeys);
   controls->fast_forward_toggle = !strcasecmp(
       prefs_get_string("Wrapper/FastForwardMode", "hold"), "toggle");
-  controls->analog_touch_button = button_for_token(
+  controls->analog_touch_button = parse_binding(
       prefs_get_string("Wrapper/AnalogTouchButton", "StickR"));
   controls->stylus_speed = prefs_get_int("Wrapper/AnalogStylusSpeed", 8);
   if (controls->stylus_speed < 1) controls->stylus_speed = 1;
@@ -617,10 +643,6 @@ static void load_runtime_controls(RuntimeControls *controls) {
   controls->lua_rotation_sent = 360;
   controls->motion_sample_sent = 0;
   controls->motion_source_sent = -1;
-}
-
-static int combo_held(u64 held, u64 combo) {
-  return combo && (held & combo) == combo;
 }
 
 static float normalized_stick_axis(int value) {
@@ -724,7 +746,7 @@ static int process_input(DrasticRuntimeConfig *config,
     controls->fast_forward_latched ^= 1;
   const int fast_forward = controls->fast_forward_toggle
                                ? controls->fast_forward_latched
-                               : combo_held(held, controls->hotkeys.fast_forward);
+                               : (drastic_held_chord(&controls->hotkeys.fast_forward, held) != 0);
   if (fast_forward != controls->fast_forward) {
     controls->fast_forward = fast_forward;
     const uint64_t packed = fast_forward
@@ -735,12 +757,16 @@ static int process_input(DrasticRuntimeConfig *config,
   if (pressed & DRASTIC_INPUT_HOTKEY_BIT(
                     DRASTIC_INPUT_HOTKEY_SWAP_SCREENS)) {
     config->swap_screens ^= 1;
+#ifdef WOPLAY_MODULE
+    wo_save_option("Wrapper/SwapScreens",config->swap_screens ? "true" : "false",0);
+    prefs_set_string("Wrapper/SwapScreens",config->swap_screens ? "true" : "false");
+#endif
     drastic_config_calculate_layout(config, panel_width, panel_height);
   }
   const int microphone_feed =
       config->microphone_enabled &&
       config->microphone_source == DRASTIC_MICROPHONE_SIMULATED &&
-      combo_held(held, controls->hotkeys.microphone);
+      (drastic_held_chord(&controls->hotkeys.microphone, held) != 0);
   if (microphone_feed != controls->microphone_feed) {
     controls->microphone_feed = microphone_feed;
     core.setWhitenoiseFeed(fake_env, clazz, microphone_feed != 0);
@@ -776,6 +802,7 @@ static int has_archive_extension(const char *path) {
 }
 
 static void exit_stage(const char *stage) {
+  drastic_exit_trace("%s", stage);
 #ifdef WOPLAY_MODULE
   woplay_core_log(2, "exit", stage);
 #else
@@ -796,7 +823,12 @@ static void shutdown_core(void *clazz, CoreGameThread *game) {
     core.quitSystem(fake_env, clazz);
   }
   exit_stage("Joining game thread");
+#ifdef WOPLAY_EXIT_TRACE
+  const int join_result = pthread_join(game->thread, NULL);
+  drastic_exit_trace("Game thread joined rc=%d", join_result);
+#else
   pthread_join(game->thread, NULL);
+#endif
   exit_stage("Releasing core system");
   core.releaseSystem(fake_env, clazz);
   exit_stage("Unloading JNI");
@@ -886,8 +918,11 @@ int main(void) {
   prefs_set_string("Wrapper/CoreSo", "/tico/modules/drastic/cores/" SO_NAME);
   prefs_set_string("Wrapper/LauncherPath", wo_return_program());
 #endif
-  const char *configured_renderer =
-      prefs_get_string("Wrapper/Renderer", "deko3d");
+#ifdef WOPLAY_MODULE
+  const char *configured_renderer = "vk";
+#else
+  const char *configured_renderer = prefs_get_string("Wrapper/Renderer", "deko3d");
+#endif
   drastic_renderer_select(configured_renderer);
   /* The unified Horizon Mesa EGL archive contains both native NVC0 and Zink.
    * Select the configured backend before the process creates its first EGL
@@ -966,6 +1001,8 @@ int main(void) {
   core.setWhitenoiseFeed(fake_env, clazz, 0);
 
   drastic_config_calculate_layout(&runtime, panel_width, panel_height);
+  drastic_exit_trace_begin();
+  drastic_exit_trace_heap("before renderer init");
   if (!drastic_renderer_init(&runtime)) {
     const char *renderer_error = drastic_renderer_last_error();
     if (renderer_error && renderer_error[0])
@@ -1006,6 +1043,8 @@ int main(void) {
     fatal_error("Drastic does not recognize this ROM:\n%s", runtime.rom_path);
 
 #ifdef WOPLAY_MODULE
+  if (!native_archive)
+    drastic_prepare_cheat_database(prepared_rom_path, wo_nds_firmware("usrcheat.dat"));
   woplay_core_log(1, "startup", "Initializing input devices");
 #endif
   padConfigureInput(1, HidNpadStyleSet_NpadStandard);
@@ -1195,7 +1234,7 @@ int main(void) {
       cpu_boost(0);
       cpu_boost_active = false;
     }
-    if (!persisted_cheats_applied) {
+    if (!persisted_cheats_applied && core.getCheatCount(fake_env, clazz) > 0) {
       core.pauseSystem(fake_env, clazz, 1);
       drastic_menu_apply_persisted_cheats(menu);
       core.pauseSystem(fake_env, clazz, 0);
@@ -1226,15 +1265,16 @@ int main(void) {
    * libnx environment is still intact, before core/JIT/runtime teardown. */
   if (controls.exit_requested && envHasNextLoad() && runtime.launcher_path[0]) {
     exit_stage("Scheduling return program");
-    const Result rc = envSetNextLoad(runtime.launcher_path, runtime.launcher_path);
 #ifdef WOPLAY_MODULE
+    const Result rc = wo_schedule_return();
+    drastic_exit_trace("Return scheduled rc=0x%08x", (unsigned)rc);
     if (R_FAILED(rc)) {
       char message[64];
       snprintf(message, sizeof(message), "envSetNextLoad failed: 0x%x", (unsigned)rc);
       woplay_core_log(4, "exit", message);
     }
 #else
-    (void)rc;
+    envSetNextLoad(runtime.launcher_path, runtime.launcher_path);
 #endif
   }
 
@@ -1257,7 +1297,9 @@ int main(void) {
   exit_stage("Stopping audio");
   opensles_shutdown();
   exit_stage("Releasing renderer");
+  drastic_exit_trace_heap("before renderer shutdown");
   drastic_renderer_shutdown();
+  drastic_exit_trace_heap("after renderer shutdown");
   exit_stage("Finalizing guest runtime");
   libc_finalize_core();
   pthr_finalize();
@@ -1270,9 +1312,13 @@ int main(void) {
 #ifdef WOPLAY_MODULE
   exit_stage("Finishing WoPlay session");
   wo_finish(NULL);
-  exit_stage("Returning to homebrew loader");
-#endif
+  drastic_exit_trace("WoPlay session finalization returned");
+  // Run host atexit handlers before libnx hands the process back to the loader.
+  // Guest destructors have already run before so_unload().
+  exit_stage("Entering standard process exit");
+  exit(EXIT_SUCCESS);
+#else
   extern void NX_NORETURN __libnx_exit(int rc);
   __libnx_exit(0);
-  return 0;
+#endif
 }

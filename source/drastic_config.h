@@ -68,6 +68,7 @@ typedef struct {
   int custom_aspect_lock;
   int low_latency;
   DrasticVideoFilter video_filter;
+  int output_sampling; /* -1 keeps the filter preset’s final sampler. */
   char custom_shader[DRASTIC_CUSTOM_SHADER_PATH_MAX];
   char background[1024];
   char background_cache[1024];

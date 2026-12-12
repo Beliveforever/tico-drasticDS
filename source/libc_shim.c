@@ -33,6 +33,9 @@
 #include "util.h"
 #include "so_util.h"
 #include "libc_shim.h"
+#ifdef WOPLAY_MODULE
+#include "native_game.h"
+#endif
 
 // ---------------------------------------------------------------------------
 // fortify (_chk) wrappers: ignore the object-size argument
@@ -252,12 +255,27 @@ int clock_gettime_fake(int clk_id, struct timespec *tp) {
   return 0;
 }
 
+const char *drastic_cheat_database_path(const char *path) {
+  if (!path) return NULL;
+  const char *name = strrchr(path, '/');
+  const char *backslash = strrchr(path, '\\');
+  if (backslash && (!name || backslash > name)) name = backslash;
+  if (strcasecmp(name ? name + 1 : path, "usrcheat.dat")) return NULL;
+#ifdef WOPLAY_MODULE
+  const char *database = wo_nds_firmware("usrcheat.dat");
+  if (database) return database;
+#endif
+  return SYSTEM_DIR "/usrcheat.dat";
+}
+
 const char *fix_path(const char *path) {
   static _Thread_local char buf[2][1024];
   static _Thread_local int which = 0;
 
   if (!path)
     return path;
+  const char *database = drastic_cheat_database_path(path);
+  if (database) return database;
   /* Drastic's native side also sends its Java virtual roots through direct
    * POSIX calls.  Keep this translation identical to DraSticPathCache.open. */
   if (!strncmp(path, "DraStic/", 8) || !strncmp(path, "User/", 5)) {
@@ -571,7 +589,7 @@ int strerror_r_fake(int err, char *buf, size_t len) {
 uint8_t fake_sF[3][0x100]; // referenced by imports.c too
 
 /* Horizon FS denies a write-open while the same path still has a reader.
- * Drastic deliberately overlaps a read-only .dsv stream with the subsequent
+ * Drastic deliberately overlaps a read-only save stream with the subsequent
  * rb+/wb open (Android's Linux filesystem permits it).  Keep those readers on
  * a memory snapshot so the real save path is free for the writer. */
 #define SAVE_SNAPSHOT_COUNT 16
@@ -713,7 +731,10 @@ static int is_save_snapshot_read(const char *path, const char *mode) {
   if (!path || !mode || !strchr(mode, 'r') || strpbrk(mode, "wa+"))
     return 0;
   const char *extension = strrchr(path, '.');
-  return extension && strcasecmp(extension, ".dsv") == 0;
+  return extension && (strcasecmp(extension, ".dsv") == 0 ||
+      (strcasecmp(extension, ".sav") == 0 &&
+       (!strncmp(path, DATA_ROOT "/backup/", sizeof(DATA_ROOT "/backup/") - 1) ||
+        !strncmp(path, BACKUPS_DIR "/", sizeof(BACKUPS_DIR "/") - 1))));
 }
 
 static FILE *open_save_snapshot(const char *path, size_t *snapshot_size) {
@@ -759,6 +780,10 @@ static FILE *open_save_snapshot(const char *path, size_t *snapshot_size) {
 }
 
 FILE *fopen_fake(const char *path, const char *mode) {
+#ifdef WOPLAY_MODULE
+  FILE *game_database = drastic_open_game_cheat_database(path, mode);
+  if (game_database) return game_database;
+#endif
   // CPU topology: the Switch has no /sys, and the core reads these to size its
   // worker-thread pool -- a failed/garbage read here can spawn a runaway number
   // of threads. Expose only the three application CPUs available to the port.

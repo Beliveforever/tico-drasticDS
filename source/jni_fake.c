@@ -379,19 +379,19 @@ static int drastic_real_path(const char *virtual_path, char *output,
   return 1;
 }
 
-/* The Android frontend installs system resources beside the selected DraStic
- * data directory.  The native cheat manager is the one exception to otherwise
- * immutable resources: it reopens usrcheat.dat with "rb+" to persist toggles
- * before rebuilding its active-code list.  Keep that file on the launcher's
- * documented SYSTEM_DIR path for both reads and writes.  Other resources only
- * use SYSTEM_DIR as a read-only fallback, so saves and user writes retain their
- * virtual-root locations. */
+/* The cheat manager reopens its database with "rb+" when rebuilding the
+ * active-code list. Always resolve it the same way as the POSIX bridge. */
 static void drastic_resource_path(const char *virtual_path, const char *mode,
                                   char *real_path,
                                   size_t real_path_size) {
   if (!virtual_path || !mode || !real_path)
     return;
 
+  const char *database = drastic_cheat_database_path(virtual_path);
+  if (database) {
+    snprintf(real_path, real_path_size, "%s", database);
+    return;
+  }
   const char *relative = NULL;
   if (!strncmp(virtual_path, "DraStic/", 8))
     relative = virtual_path + 8;
@@ -399,11 +399,6 @@ static void drastic_resource_path(const char *virtual_path, const char *mode,
     relative = virtual_path + 5;
   if (!relative || !*relative)
     return;
-
-  if (!strcmp(relative, "usrcheat.dat")) {
-    snprintf(real_path, real_path_size, "%s/usrcheat.dat", SYSTEM_DIR);
-    return;
-  }
 
   if (strpbrk(mode, "wa+"))
     return;

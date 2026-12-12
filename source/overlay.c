@@ -12,6 +12,7 @@
 #include "overlay.h"
 
 static uint32_t g_pixels[DRASTIC_OVERLAY_PIXELS];
+static DrasticOverlayFrame g_menu_frame;
 static DrasticOverlayFrame g_frame = {
   .pixels = g_pixels,
   .width = DRASTIC_OVERLAY_WIDTH,
@@ -114,6 +115,7 @@ int overlay_width(void) { return g_frame.width; }
 int overlay_height(void) { return g_frame.height; }
 
 void overlay_begin(void) {
+  g_menu_frame.visible = false;
   memset(g_pixels, 0, sizeof(g_pixels));
   g_frame.visible = true;
 }
@@ -124,6 +126,8 @@ void overlay_finish(void) {
 }
 
 void overlay_hide(void) {
+  g_menu_frame.visible = false;
+  g_menu_frame.menu_rgba = NULL;
   if (g_frame.visible) {
     g_frame.visible = false;
     g_frame.generation++;
@@ -193,19 +197,19 @@ void overlay_draw_hud(bool show_fps, float fps, bool fast_forward) {
 }
 
 #ifdef WOPLAY_MODULE
-void overlay_woplay_menu(const uint8_t *rgba) {
-  for (int y = 0; y < g_frame.height; ++y) {
-    const uint8_t *row = rgba + (y * 540 / g_frame.height) * 960 * 4;
-    for (int x = 0; x < g_frame.width; ++x) {
-      const uint8_t *p = row + (x * 960 / g_frame.width) * 4;
-      g_pixels[y * g_frame.width + x] = 0xff000000u | (p[0] << 16) | (p[1] << 8) | p[2];
-    }
-  }
-  overlay_finish();
+void overlay_woplay_menu(const uint8_t *rgba, int width, int height) {
+  // The menu worker owns this raster until its next frame or menu close.
+  g_menu_frame.menu_rgba = rgba;
+  g_menu_frame.width = width;
+  g_menu_frame.height = height;
+  g_menu_frame.generation = ++g_frame.generation;
+  g_menu_frame.visible = true;
 }
 #endif
 
-const DrasticOverlayFrame *overlay_frame(void) { return &g_frame; }
+const DrasticOverlayFrame *overlay_frame(void) {
+  return g_menu_frame.visible ? &g_menu_frame : &g_frame;
+}
 
 static uint32_t composite_argb(uint32_t destination, uint32_t source) {
   const unsigned source_alpha = source >> 24;

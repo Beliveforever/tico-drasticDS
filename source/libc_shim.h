@@ -33,6 +33,13 @@ long __read_chk_fake(int fd, void *buf, size_t count, size_t buf_size);
 // directory (cwd). Safe on any path; returns either the input or one of a
 // small set of rotating buffers.
 const char *fix_path(const char *path);
+const char *drastic_cheat_database_path(const char *path);
+enum { DRASTIC_CHEAT_LIMIT = 4096, DRASTIC_CHEAT_FOLDER_LIMIT = 128 };
+#ifdef WOPLAY_MODULE
+void drastic_prepare_cheat_database(const char *rom, const char *database);
+FILE *drastic_open_game_cheat_database(const char *path, const char *mode);
+int drastic_cheat_version(unsigned index);
+#endif
 
 // misc bionic
 int __system_property_get_fake(const char *name, char *value);

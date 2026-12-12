@@ -243,23 +243,20 @@ static void update_motion_stylus(DrasticInputSampler *sampler,
   if (frequency) sampler->stylus_visible_until = now + frequency;
 }
 
-static int combo_held(u64 held, u64 combo) {
-  return combo && (held & combo) == combo;
-}
-
 static int map_buttons(const DrasticInputSampler *sampler, u64 held,
                        HidAnalogStickState left) {
+  // Feed the optional analog D-pad through the user's mappings as well.
+  if (sampler->config.analog_dpad) {
+    const int deadzone = sampler->config.analog_deadzone;
+    if (left.x < -deadzone) held |= HidNpadButton_Left;
+    if (left.x > deadzone) held |= HidNpadButton_Right;
+    if (left.y < -deadzone) held |= HidNpadButton_Down;
+    if (left.y > deadzone) held |= HidNpadButton_Up;
+  }
   int buttons = 0;
   for (int index = 0; index < sampler->config.binding_count; index++) {
     const DrasticInputBinding *binding = &sampler->config.bindings[index];
-    if (held & binding->switch_mask) buttons |= binding->ds_mask;
-  }
-  if (sampler->config.analog_dpad) {
-    const int deadzone = sampler->config.analog_deadzone;
-    if (left.x < -deadzone) buttons |= 4;
-    if (left.x > deadzone) buttons |= 8;
-    if (left.y < -deadzone) buttons |= 2;
-    if (left.y > deadzone) buttons |= 1;
+    if (drastic_held_chord(&binding->switch_mask, held)) buttons |= binding->ds_mask;
   }
   return buttons;
 }
@@ -310,30 +307,32 @@ static void *input_thread_main(void *opaque) {
 
     uint32_t hotkeys_pressed = 0;
     u64 game_held = held;
-    const u64 menu_combo=sampler->config.hotkeys[DRASTIC_INPUT_HOTKEY_MENU];
-    const bool opening_menu=combo_held(held,menu_combo);
-    if(opening_menu || !runtime.gameplay_enabled)pending_menu_parts=0;
+    const DrasticPadBinding *menu_binding = &sampler->config.hotkeys[DRASTIC_INPUT_HOTKEY_MENU];
+    const bool opening_menu = drastic_held_chord(menu_binding, held) != 0;
+    if (opening_menu || !runtime.gameplay_enabled) pending_menu_parts = 0;
     for (int index = 0; index < DRASTIC_INPUT_HOTKEY_COUNT; index++) {
       if (index == DRASTIC_INPUT_HOTKEY_MOTION_STYLUS_RECENTER &&
           runtime.stylus_mode != DRASTIC_STYLUS_MOTION)
         continue;
-      const u64 combo = sampler->config.hotkeys[index];
-      // A tap can still run the individual action. Wait for release to distinguish it from opening the menu.
-      if(combo && combo!=menu_combo && (combo&menu_combo)==combo) {
-        const uint32_t bit=DRASTIC_INPUT_HOTKEY_BIT(index);
-        if(combo_held(held,combo)) {
-          game_held&=~combo;
-          if(!opening_menu && runtime.gameplay_enabled && !combo_held(previous_buttons,combo))pending_menu_parts|=bit;
-        } else if(pending_menu_parts&bit) {
-          hotkeys_pressed|=bit;
-          pending_menu_parts&=~bit;
-        }
+      const DrasticPadBinding *binding = &sampler->config.hotkeys[index];
+      const u64 combo = drastic_held_chord(binding, held);
+      const uint32_t bit = DRASTIC_INPUT_HOTKEY_BIT(index);
+      if (!combo) {
+        if (pending_menu_parts & bit) hotkeys_pressed |= bit;
+        pending_menu_parts &= ~bit;
         continue;
       }
-      if (combo_held(held, combo)) {
-        game_held &= ~combo;
-        if (!combo_held(previous_buttons, combo))
-          hotkeys_pressed |= DRASTIC_INPUT_HOTKEY_BIT(index);
+      game_held &= ~combo;
+      if (drastic_held_chord(binding, previous_buttons)) continue;
+      bool menu_part = false;
+      for (unsigned i = 0; i < menu_binding->count; ++i) {
+        const u64 chord = menu_binding->chords[i];
+        if (combo != chord && (combo & chord) == combo) menu_part = true;
+      }
+      if (menu_part) {
+        if (!opening_menu && runtime.gameplay_enabled) pending_menu_parts |= bit;
+      } else {
+        hotkeys_pressed |= bit;
       }
     }
 
@@ -395,15 +394,14 @@ static void *input_thread_main(void *opaque) {
       sampler->motion_stylus_source = -1;
     }
 
+    const u64 touch_chord = drastic_held_chord(&sampler->config.analog_touch_button, held);
     const int virtual_touch = runtime.gameplay_enabled &&
         runtime.stylus_mode != DRASTIC_STYLUS_OFF &&
-        sampler->config.analog_touch_button &&
-        (held & sampler->config.analog_touch_button) &&
+        touch_chord &&
         !(runtime.stylus_mode == DRASTIC_STYLUS_MOTION &&
-          combo_held(held, sampler->config.hotkeys[
-              DRASTIC_INPUT_HOTKEY_MOTION_STYLUS_RECENTER]));
+          drastic_held_chord(&sampler->config.hotkeys[DRASTIC_INPUT_HOTKEY_MOTION_STYLUS_RECENTER], held));
     if (virtual_touch) {
-      game_held &= ~sampler->config.analog_touch_button;
+      game_held &= ~touch_chord;
       if (frequency) sampler->stylus_visible_until = now + frequency * 3;
     }
 
@@ -458,8 +456,7 @@ static void *input_thread_main(void *opaque) {
 
     int buttons = map_buttons(sampler, game_held, left);
     if (touching) buttons |= DS_TOUCH;
-    const int autofire = combo_held(
-        held, sampler->config.hotkeys[DRASTIC_INPUT_HOTKEY_AUTOFIRE])
+    const int autofire = drastic_held_chord(&sampler->config.hotkeys[DRASTIC_INPUT_HOTKEY_AUTOFIRE], held)
         ? buttons & (16 | 32 | 64 | 128 | 256 | 512) : 0;
 
     const int enabled = runtime.gameplay_enabled != 0;

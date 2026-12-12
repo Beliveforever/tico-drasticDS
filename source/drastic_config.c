@@ -90,7 +90,11 @@ uint64_t drastic_config_build_core_config(void) {
   value |= flag_if(prefs_get_bool("Drastic/FrameskipSafe", false), 47);
   value |= flag_if(prefs_get_bool("Drastic/PreloadRoms", true), 48);
   value |= flag_if(prefs_get_bool("Drastic/Blend", false), 49);
+#ifdef WOPLAY_MODULE
+  value |= flag_if(true, 50); /* WoPlay NDS cores share the raw .sav. */
+#else
   value |= flag_if(prefs_get_bool("Drastic/RawSaveFormat", false), 50);
+#endif
   return value;
 }
 
@@ -120,6 +124,10 @@ static DrasticVideoFilter read_filter(void) {
   const char *filter = prefs_get_string(
       "Wrapper/VideoFilter",
       prefs_get_string("Wrapper/TextureFilter", "nearest"));
+#ifdef WOPLAY_MODULE
+  if (!prefs_get_bool("Wrapper/FilterEnabled",true) || !strcmp(filter,"nearest"))
+    filter = prefs_get_string("Wrapper/Sampling","nearest");
+#endif
   if (!strcmp(filter, "linear")) return DRASTIC_FILTER_LINEAR;
   if (!strcmp(filter, "quilez")) return DRASTIC_FILTER_QUILEZ;
   if (!strcmp(filter, "scanline")) return DRASTIC_FILTER_SCANLINE;
@@ -187,11 +195,17 @@ void drastic_config_load(DrasticRuntimeConfig *config) {
   config->swap_screens = prefs_get_bool("Wrapper/SwapScreens", false);
   config->rotation = clamp_int(prefs_get_int("Wrapper/Rotation", 0), 0, 3);
   config->screen_gap = clamp_int(prefs_get_int("Wrapper/ScreenGap", 8), 0, 128);
-  config->integer_scale = prefs_get_bool("Wrapper/IntegerScale", false);
+  config->integer_scale = config->layout != DRASTIC_LAYOUT_CUSTOM && prefs_get_bool("Wrapper/IntegerScale", false);
   config->custom_aspect_lock =
       prefs_get_bool("Wrapper/CustomAspectLock", true);
   config->low_latency = prefs_get_bool("Wrapper/LowLatency", true);
   config->video_filter = read_filter();
+  config->output_sampling = -1;
+#ifdef WOPLAY_MODULE
+  const char* sampling=prefs_get_string("Wrapper/Sampling","preset");
+  if(!strcmp(sampling,"linear")) config->output_sampling=1;
+  else if(!strcmp(sampling,"nearest")) config->output_sampling=0;
+#endif
   snprintf(config->custom_shader, sizeof(config->custom_shader), "%s",
            prefs_get_string("Wrapper/CustomShader", ""));
   config->show_fps = prefs_get_bool("Drastic/ShowFPS", false);
@@ -199,6 +213,10 @@ void drastic_config_load(DrasticRuntimeConfig *config) {
            prefs_get_string("Wrapper/Background", ""));
   snprintf(config->background_cache, sizeof(config->background_cache), "%s",
            prefs_get_string("Wrapper/BackgroundCache", ""));
+#ifdef WOPLAY_MODULE
+  config->background_cache[0]=0;
+  if (!prefs_get_bool("Wrapper/BackgroundEnabled",true)) config->background[0]=0;
+#endif
   const char *background_fit = prefs_get_string("Wrapper/BackgroundFit", "contain");
   config->background_fit = !strcmp(background_fit, "fill") ? 1 :
                            !strcmp(background_fit, "stretch") ? 2 : 0;

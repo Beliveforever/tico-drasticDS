@@ -525,6 +525,9 @@ extern "C" bool drastic_deko_renderer_init(const DrasticRuntimeConfig *config) {
   g_queue = dkQueueCreate(&qm);
   if (!g_queue) return fail("Could not create a native graphics queue");
   g_data_size = unsigned(align_up(size_t(DRASTIC_OVERLAY_WIDTH) * DRASTIC_OVERLAY_HEIGHT * 4 + kDrawBytes, 4096));
+#ifdef WOPLAY_MODULE
+  g_data_size = std::max(g_data_size, unsigned(align_up(size_t(panel_width) * panel_height * 4, 4096)));
+#endif
   for (auto &s : g_slots) {
     DkCmdBufMaker cm; dkCmdBufMakerDefaults(&cm, g_device);
     s.cmd = dkCmdBufCreate(&cm);
@@ -609,8 +612,7 @@ extern "C" bool drastic_deko_renderer_init(const DrasticRuntimeConfig *config) {
 }
 
 #ifdef WOPLAY_MODULE
-extern "C" void drastic_deko_renderer_present_menu(const uint8_t *rgba) {
-  constexpr unsigned width = 960, height = 540;
+extern "C" void drastic_deko_renderer_present_menu(const uint8_t *rgba, unsigned width, unsigned height) {
   Slot &s = g_slots[g_frames % kSlots];
   if (!begin(s)) { require_healthy_renderer(); return; }
   if (!g_menu.memory && !create_image(g_menu, width, height, DkImageFormat_RGBA8_Unorm))

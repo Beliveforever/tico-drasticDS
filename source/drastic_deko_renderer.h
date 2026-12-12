@@ -6,7 +6,7 @@ extern "C" {
 #endif
 bool drastic_deko_renderer_init(const DrasticRuntimeConfig *config);
 #ifdef WOPLAY_MODULE
-void drastic_deko_renderer_present_menu(const uint8_t *rgba);
+void drastic_deko_renderer_present_menu(const uint8_t *rgba, unsigned width, unsigned height);
 #endif
 void drastic_deko_renderer_present(const DrasticRuntimeConfig *config,
     DrasticCoreRenderFrame core_render, void *env, void *clazz,

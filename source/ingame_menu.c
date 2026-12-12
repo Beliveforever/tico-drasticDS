@@ -10,17 +10,22 @@
 #include <string.h>
 
 #include "config.h"
+#include "libc_shim.h"
 #include "drastic_renderer.h"
 #include "drastic_background.h"
 #include "drastic_background_files.h"
+#include "exit_trace.h"
 #include "ingame_menu.h"
 #include "jni_fake.h"
 #include "opensles.h"
 #include "overlay.h"
 #include "prefs.h"
+#ifdef WOPLAY_MODULE
+#include "native_game.h"
+#endif
 
-#define MENU_CHEAT_LIMIT 4096
-#define MENU_FOLDER_LIMIT 128
+#define MENU_CHEAT_LIMIT DRASTIC_CHEAT_LIMIT
+#define MENU_FOLDER_LIMIT DRASTIC_CHEAT_FOLDER_LIMIT
 #define MENU_STICK_ACTIVATION 18000
 #define MENU_STICK_RELEASE 8000
 #define MENU_STICK_REPEAT_DELAY_MS 360
@@ -336,16 +341,24 @@ static int enabled_list_contains(const char *list, int wanted) {
 
 void drastic_menu_apply_persisted_cheats(DrasticIngameMenu *menu) {
   if (!menu || menu->persisted_cheats_applied) return;
-  menu->persisted_cheats_applied = 1;
-  if (!prefs_contains("Wrapper/EnabledDatabaseCheats") ||
-      !menu->core.get_cheat_count || !menu->core.set_cheat_enabled) return;
-  const char *enabled = prefs_get_string("Wrapper/EnabledDatabaseCheats", "");
+  if (!menu->core.get_cheat_count || !menu->core.set_cheat_enabled) return;
   const int count = clamp_int(
       menu->core.get_cheat_count(menu->core.env, menu->core.clazz),
       0, MENU_CHEAT_LIMIT);
-  for (int index = 0; index < count; index++)
+  // The first rendered frame can arrive before the native database is loaded.
+  if (!count) return;
+  menu->persisted_cheats_applied = 1;
+#ifdef WOPLAY_MODULE
+  char message[64];
+  snprintf(message, sizeof(message), "DraStic loaded %d database cheat(s)", count);
+  woplay_core_log(2, "cheats", message);
+#endif
+  if (!prefs_contains("Wrapper/EnabledDatabaseCheats")) return;
+  const char *enabled = prefs_get_string("Wrapper/EnabledDatabaseCheats", "");
+  for (int index = 0; index < count; index++) {
     menu->core.set_cheat_enabled(menu->core.env, menu->core.clazz, index,
                                  enabled_list_contains(enabled, index));
+  }
   if (menu->core.update_cheats)
     menu->core.update_cheats(menu->core.env, menu->core.clazz, 1);
 }
@@ -494,6 +507,36 @@ static int parse_cheat_words(const char *text, int32_t *words, int capacity) {
   return count >= 2 && !(count & 1) ? count : -1;
 }
 
+static int store_custom_cheat(void *context,const char *name,const char *codes) {
+  DrasticIngameMenu *menu=context;
+  if (!menu->core.add_custom_cheat) return 0;
+  int32_t words[512];
+  const int count = parse_cheat_words(codes, words,
+                                      (int)(sizeof(words) / sizeof(*words)));
+  if (count < 0) {
+    set_status(menu, "Invalid code: use 8-digit address/value pairs");
+    return 0;
+  }
+  void *array = jni_make_int_array(count);
+  int32_t *data = jni_int_array_data(array);
+  if (!data) {
+    set_status(menu, "Could not allocate the cheat code");
+    return 0;
+  }
+  memcpy(data, words, (size_t)count * sizeof(*data));
+  void *java_name = jni_make_string(name);
+  const int result = menu->core.add_custom_cheat(
+      menu->core.env, menu->core.clazz, java_name, array, count, 1);
+  jni_release_string(java_name);
+  jni_release_int_array(array);
+  if (menu->core.update_cheats)
+    menu->core.update_cheats(menu->core.env, menu->core.clazz, 1);
+  refresh_cheats(menu);
+  set_status(menu, result ? "Custom cheat added" :
+                            "Drastic rejected the custom cheat");
+  return result!=0;
+}
+
 static void add_custom_cheat(DrasticIngameMenu *menu) {
   if (!menu->core.add_custom_cheat) {
     set_status(menu, "Custom cheats are unavailable in this core");
@@ -512,30 +555,7 @@ static void add_custom_cheat(DrasticIngameMenu *menu) {
     menu->redraw = 1;
     return;
   }
-  int32_t words[512];
-  const int count = parse_cheat_words(codes, words,
-                                      (int)(sizeof(words) / sizeof(*words)));
-  if (count < 0) {
-    set_status(menu, "Invalid code: use 8-digit address/value pairs");
-    return;
-  }
-  void *array = jni_make_int_array(count);
-  int32_t *data = jni_int_array_data(array);
-  if (!data) {
-    set_status(menu, "Could not allocate the cheat code");
-    return;
-  }
-  memcpy(data, words, (size_t)count * sizeof(*data));
-  void *java_name = jni_make_string(name);
-  const int result = menu->core.add_custom_cheat(
-      menu->core.env, menu->core.clazz, java_name, array, count, 1);
-  jni_release_string(java_name);
-  jni_release_int_array(array);
-  if (menu->core.update_cheats)
-    menu->core.update_cheats(menu->core.env, menu->core.clazz, 1);
-  refresh_cheats(menu);
-  set_status(menu, result ? "Custom cheat added" :
-                            "Drastic rejected the custom cheat");
+  store_custom_cheat(menu,name,codes);
 }
 
 enum {
@@ -1493,13 +1513,20 @@ static void update_cheats(DrasticIngameMenu *menu, u64 pressed) {
   MenuCheat *cheat = &menu->cheats[selected - 1];
   if (pressed & HidNpadButton_A) {
     cheat->enabled ^= 1;
-    if (!cheat->custom && cheat->enabled && cheat->folder >= 0 &&
-        cheat->folder < menu->folder_count &&
-        !menu->folder_multi_select[cheat->folder]) {
+    if (!cheat->custom && cheat->enabled) {
+      const bool exclusive_folder = cheat->folder >= 0 &&
+          cheat->folder < menu->folder_count && !menu->folder_multi_select[cheat->folder];
+#ifdef WOPLAY_MODULE
+      const int version = drastic_cheat_version(cheat->index);
+#endif
       for (int index = 0; index < menu->cheat_count; index++) {
         MenuCheat *other = &menu->cheats[index];
-        if (other == cheat || other->custom ||
-            other->folder != cheat->folder || !other->enabled) continue;
+        if (other == cheat || other->custom || !other->enabled) continue;
+        bool conflicts = exclusive_folder && other->folder == cheat->folder;
+#ifdef WOPLAY_MODULE
+        conflicts |= version >= 0 && drastic_cheat_version(other->index) != version;
+#endif
+        if (!conflicts) continue;
         other->enabled = 0;
         if (menu->core.set_cheat_enabled)
           menu->core.set_cheat_enabled(menu->core.env, menu->core.clazz,
@@ -2143,7 +2170,6 @@ DrasticIngameMenu *drastic_menu_create(DrasticRuntimeConfig *config,
 
 #ifdef WOPLAY_MODULE
 #include "tico_glass.h"
-#include "native_game.h"
 #include "drastic_deko_renderer.h"
 #include "drastic_native_frame.h"
 #include "drastic_renderer.h"
@@ -2177,8 +2203,54 @@ static void capture_menu_screens(DrasticIngameMenu *menu) {
   }
   drastic_native_frame_unlock(NULL,NULL,0);
 }
+
+static void reload_woplay_menu_settings(DrasticIngameMenu *menu) {
+  DrasticRuntimeConfig *config = menu->config;
+  const DrasticRuntimeConfig previous = *config;
+  prefs_load_woplay();
+  drastic_config_load(config);
+  *menu->state_slot = prefs_get_int("Wrapper/StateSlot", *menu->state_slot);
+
+  char error[192] = {0};
+  if (strcmp(previous.background, config->background) != 0 &&
+      !drastic_background_select(config, config->background,
+                                 CACHE_DIR "/backgrounds", error, sizeof(error)))
+    woplay_core_log(3, "background", error);
+  if (config->video_filter == DRASTIC_FILTER_CUSTOM &&
+      (previous.video_filter != DRASTIC_FILTER_CUSTOM ||
+       strcmp(previous.custom_shader, config->custom_shader) != 0) &&
+      !drastic_renderer_set_custom_shader(config->custom_shader, error, sizeof(error))) {
+    woplay_core_log(3, "shader", error);
+    config->video_filter = previous.video_filter == DRASTIC_FILTER_CUSTOM
+                           ? DRASTIC_FILTER_NEAREST : previous.video_filter;
+  }
+  const bool lsfg_enabled = prefs_get_bool("Wrapper/LSFGEnabled", false);
+  if (lsfg_enabled != drastic_renderer_lsfg_enabled() && drastic_renderer_lsfg_available())
+    drastic_renderer_lsfg_request_enabled(lsfg_enabled);
+  drastic_config_calculate_layout(config, panel_width, panel_height);
+  if (previous.rotation != config->rotation) overlay_set_rotation(config->rotation);
+
+  // Layout edits are local to the host and must not reconfigure the paused core or audio.
+  if (previous.core_config != config->core_config && menu->core.apply_config)
+    menu->core.apply_config(menu->core.env, menu->core.clazz,
+                            (DrasticJLong)config->core_config);
+  if (previous.volume != config->volume) {
+    menu->core.set_audio_volume(menu->core.env, menu->core.clazz, config->volume);
+    opensles_set_master_volume(config->volume);
+  }
+  if (previous.autosave_seconds != config->autosave_seconds)
+    menu->core.set_autosave_interval(menu->core.env, menu->core.clazz, config->autosave_seconds);
+  if (previous.microphone_enabled != config->microphone_enabled)
+    opensles_set_microphone_enabled(config->microphone_enabled);
+  if (previous.microphone_source != config->microphone_source)
+    opensles_set_microphone_source(config->microphone_source == DRASTIC_MICROPHONE_EXTERNAL
+                                  ? OPENSLES_MIC_SOURCE_EXTERNAL : OPENSLES_MIC_SOURCE_SIMULATED);
+}
+
 static void woplay_menu_frame(DrasticIngameMenu *menu) {
   struct WoPauseFrame frame = {0};
+  frame.renderWidth = panel_width;
+  frame.renderHeight = panel_height;
   if(menu->preview_pixels) {
     frame.ndsScreens[0]=menu->preview_pixels;
     frame.ndsScreens[1]=menu->preview_pixels+256*192;
@@ -2197,12 +2269,21 @@ static void woplay_menu_frame(DrasticIngameMenu *menu) {
       if (state_filename_matches_slot(entry->d_name, slot)) frame.occupied |= 1u << slot;
   }
   if (dir) closedir(dir);
-  struct WoMenuItem *codes = menu->cheat_count ? calloc(menu->cheat_count, sizeof(*codes)) : NULL;
+  const size_t rows = menu->cheat_count + menu->folder_count;
+  struct WoMenuItem *codes = rows ? calloc(rows, sizeof(*codes)) : NULL;
+  frame.hasCheats = 1;
+  frame.cheatContext = menu;
+  frame.addLocalCode = store_custom_cheat;
   if (codes) {
-    for (int i = 0; i < menu->cheat_count; ++i)
-      codes[i] = (struct WoMenuItem){menu->cheats[i].name, menu->cheats[i].enabled, i};
-    frame.hasCheats = 1;
-    frame.cheatCount = menu->cheat_count;
+    int folder = -1;
+    for (int i = 0; i < menu->cheat_count; ++i) {
+      const MenuCheat *cheat = &menu->cheats[i];
+      const int next = cheat->folder >= 0 && cheat->folder < menu->folder_count ? cheat->folder : -1;
+      if (next != folder && next >= 0 && frame.cheatCount < rows - (menu->cheat_count - i))
+        codes[frame.cheatCount++] = (struct WoMenuItem){.name = menu->folders[next], .category = 1};
+      folder = next;
+      codes[frame.cheatCount++] = (struct WoMenuItem){cheat->name, cheat->enabled, i, cheat->custom, next >= 0, 0};
+    }
     frame.cheats = codes;
   }
   const uint8_t *pixels = wo_glass_frame(&frame);
@@ -2212,36 +2293,11 @@ static void woplay_menu_frame(DrasticIngameMenu *menu) {
     drastic_menu_close(menu,true);
     return;
   }
-  if (drastic_renderer_is_deko3d()) drastic_deko_renderer_present_menu(pixels);
-  else overlay_woplay_menu(pixels);
-  if (frame.changed) {
-    const DrasticRuntimeConfig previous = *menu->config;
-    prefs_load_woplay();
-    drastic_config_load(menu->config);
-    *menu->state_slot = prefs_get_int("Wrapper/StateSlot", *menu->state_slot);
-    char error[192] = {0};
-    if (strcmp(previous.background, menu->config->background) != 0 &&
-        !drastic_background_select(menu->config, menu->config->background,
-                                   CACHE_DIR "/backgrounds", error, sizeof(error)))
-      woplay_core_log(3, "background", error);
-    if (menu->config->video_filter == DRASTIC_FILTER_CUSTOM &&
-        !drastic_renderer_set_custom_shader(menu->config->custom_shader, error, sizeof(error))) {
-      woplay_core_log(3, "shader", error);
-      menu->config->video_filter = previous.video_filter == DRASTIC_FILTER_CUSTOM
-                                 ? DRASTIC_FILTER_NEAREST : previous.video_filter;
-    }
-    if (drastic_renderer_lsfg_available())
-      drastic_renderer_lsfg_request_enabled(prefs_get_bool("Wrapper/LSFGEnabled", false));
-    apply_core_config(menu);
-    drastic_config_calculate_layout(menu->config, panel_width, panel_height);
-    overlay_set_rotation(menu->config->rotation);
-    menu->core.set_audio_volume(menu->core.env,menu->core.clazz,menu->config->volume);
-    menu->core.set_autosave_interval(menu->core.env,menu->core.clazz,menu->config->autosave_seconds);
-    opensles_set_master_volume(menu->config->volume);
-    opensles_set_microphone_enabled(menu->config->microphone_enabled);
-    opensles_set_microphone_source(menu->config->microphone_source == DRASTIC_MICROPHONE_EXTERNAL ?
-        OPENSLES_MIC_SOURCE_EXTERNAL : OPENSLES_MIC_SOURCE_SIMULATED);
-  }
+  if (drastic_renderer_is_deko3d())
+    drastic_deko_renderer_present_menu(pixels, frame.renderWidth, frame.renderHeight);
+  else
+    overlay_woplay_menu(pixels, frame.renderWidth, frame.renderHeight);
+  if (frame.changed) reload_woplay_menu_settings(menu);
   switch (frame.action) {
     case WoResume: drastic_menu_close(menu,true); break;
     case WoSave: case WoLoad:
@@ -2266,7 +2322,9 @@ static void woplay_menu_frame(DrasticIngameMenu *menu) {
 
 void drastic_menu_destroy(DrasticIngameMenu *menu) {
 #ifdef WOPLAY_MODULE
-  wo_glass_end();
+  drastic_exit_trace_heap("before terminating pause menu EGL");
+  wo_glass_shutdown();
+  drastic_exit_trace_heap("after terminating pause menu EGL");
 #endif
   if (!menu) return;
 #ifdef WOPLAY_MODULE

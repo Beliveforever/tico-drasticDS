@@ -28,8 +28,25 @@ typedef enum {
 
 #define DRASTIC_INPUT_HOTKEY_BIT(hotkey) (UINT32_C(1) << (hotkey))
 
+/* A 128-character WoPlay binding can contain at most 64 alternatives. */
 typedef struct {
-  u64 switch_mask;
+  u64 chords[64];
+  unsigned count;
+} DrasticPadBinding;
+
+static inline u64 drastic_held_chord(const DrasticPadBinding *binding, u64 held) {
+  u64 best = 0;
+  for (unsigned i = 0; i < binding->count; ++i) {
+    const u64 chord = binding->chords[i];
+    if (chord && (held & chord) == chord &&
+        (!best || __builtin_popcountll(chord) > __builtin_popcountll(best)))
+      best = chord;
+  }
+  return best;
+}
+
+typedef struct {
+  DrasticPadBinding switch_mask;
   int ds_mask;
 } DrasticInputBinding;
 
@@ -43,8 +60,8 @@ typedef struct {
   int binding_count;
   int analog_dpad;
   int analog_deadzone;
-  u64 hotkeys[DRASTIC_INPUT_HOTKEY_COUNT];
-  u64 analog_touch_button;
+  DrasticPadBinding hotkeys[DRASTIC_INPUT_HOTKEY_COUNT];
+  DrasticPadBinding analog_touch_button;
   int stylus_speed;
   int panel_width;
   int panel_height;

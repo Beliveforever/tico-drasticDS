@@ -714,19 +714,23 @@ static void draw_screen(const DrasticScreenRect *rect, int rotation,
 }
 
 static int upload_overlay(const DrasticOverlayFrame *overlay) {
-  if (!overlay || !overlay->visible || !overlay->pixels) return 1;
+  if (!overlay || !overlay->visible) return 1;
   if (overlay->generation == g_overlay_generation) return 1;
-  const size_t count = (size_t)overlay->width * overlay->height;
-  if (count > DRASTIC_OVERLAY_PIXELS) return 0;
-  if (!g_overlay_rgba) {
-    g_overlay_rgba = malloc((size_t)DRASTIC_OVERLAY_PIXELS *
-                            sizeof(*g_overlay_rgba));
-    if (!g_overlay_rgba) return 0;
-  }
-  for (size_t index = 0; index < count; index++) {
-    const uint32_t pixel = overlay->pixels[index];
-    g_overlay_rgba[index] = (pixel & 0xff00ff00u) |
-        ((pixel & 0x00ff0000u) >> 16) | ((pixel & 0x000000ffu) << 16);
+  const void *rgba = overlay->menu_rgba;
+  if (!rgba) {
+    if (!overlay->pixels) return 0;
+    const size_t count = (size_t)overlay->width * overlay->height;
+    if (count > DRASTIC_OVERLAY_PIXELS) return 0;
+    if (!g_overlay_rgba) {
+      g_overlay_rgba = malloc((size_t)DRASTIC_OVERLAY_PIXELS * sizeof(*g_overlay_rgba));
+      if (!g_overlay_rgba) return 0;
+    }
+    for (size_t index = 0; index < count; index++) {
+      const uint32_t pixel = overlay->pixels[index];
+      g_overlay_rgba[index] = (pixel & 0xff00ff00u) |
+          ((pixel & 0x00ff0000u) >> 16) | ((pixel & 0x000000ffu) << 16);
+    }
+    rgba = g_overlay_rgba;
   }
   glBindTexture(GL_TEXTURE_2D, g_overlay_texture);
   if (g_overlay_width != overlay->width ||
@@ -737,12 +741,12 @@ static int upload_overlay(const DrasticOverlayFrame *overlay) {
     g_overlay_height = overlay->height;
   }
   glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, overlay->width, overlay->height,
-                  GL_RGBA, GL_UNSIGNED_BYTE, g_overlay_rgba);
+                  GL_RGBA, GL_UNSIGNED_BYTE, rgba);
   g_overlay_generation = overlay->generation;
   return glGetError() == GL_NO_ERROR;
 }
 
-static void draw_overlay(int rotation) {
+static void draw_overlay(int rotation, bool full_screen_menu) {
   float tlu, tlv, tru, trv, blu, blv, bru, brv;
   uv_for_rotation(rotation, &tlu, &tlv, &tru, &trv,
                   &blu, &blv, &bru, &brv);
@@ -758,8 +762,10 @@ static void draw_overlay(int rotation) {
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
   if (g_overlay_program.samplers[0] >= 0)
     glUniform1i(g_overlay_program.samplers[0], 0);
-  glEnable(GL_BLEND);
-  glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+  if (!full_screen_menu) {
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+  }
   glDrawArrays(GL_TRIANGLES, 0, 6);
   glDisable(GL_BLEND);
 }
@@ -931,7 +937,7 @@ void drastic_renderer_present(const DrasticRuntimeConfig *config,
   glDisable(GL_BLEND);
   draw_stylus_cursor(config);
   if (overlay && overlay->visible && upload_overlay(overlay))
-    draw_overlay(config->rotation);
+    draw_overlay(overlay->menu_rgba ? 0 : config->rotation, overlay->menu_rgba != NULL);
   if (eglSwapBuffers(g_display, g_surface) != EGL_TRUE) return;
   if (consume_core_frame) {
     saltynx_set_resolution(g_texture_width, g_texture_height);

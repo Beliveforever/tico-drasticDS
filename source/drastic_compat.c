@@ -127,6 +127,17 @@ static size_t dispatch_offset(unsigned io_offset) {
 }
 
 int drastic_compat_install(so_module *mod) {
+#ifdef WOPLAY_MODULE
+  // DraStic counts R4 index rows at 0x100, then seeks to zero to read them.
+  // Its second pass must start at the same offset as the first.
+  const size_t r4_index_seek = 0x7caf0;
+  if (!range_valid(mod, r4_index_seek, 12) ||
+      read_u32(mod->load_base, r4_index_seek) != 0xaa1f03e1u ||
+      read_u32(mod->load_base, r4_index_seek + 4) != 0x2a1f03e2u ||
+      read_u32(mod->load_base, r4_index_seek + 8) != 0x97fe66e2u)
+    return 0;
+  write_u32(mod->load_base, r4_index_seek, 0x52802001u); // mov w1, #0x100
+#endif
   const size_t table_end = dispatch_offset(WRITE8_DIV_RESULT_LAST) +
                            sizeof(uint16_t);
   if (!range_valid(mod, AUX_MASK_STUB_OFFSET, 2 * sizeof(uint32_t)) ||

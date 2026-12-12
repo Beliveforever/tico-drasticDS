@@ -50,9 +50,17 @@ BUILD := build_woplay
 WOPLAY_SDK ?= $(TOPDIR)/../GBAStationEX/build/native-switch
 DEFINES += -DWOPLAY_MODULE
 INCLUDES += $(TOPDIR)/../GBAStationEX/tools/cores/native
-WOPLAY_LINK := -Wl,--wrap=main,--wrap=envSetNextLoad $(WOPLAY_SDK)/tico-menu.o \
+WOPLAY_LINK := -Wl,--wrap=main,--wrap=envSetNextLoad,-u,__wrap_envGetHeapOverrideAddr,--wrap=envGetHeapOverrideAddr,--wrap=envGetHeapOverrideSize $(WOPLAY_SDK)/tico-menu.o \
   $(WOPLAY_SDK)/libwoplay_tico.a $(WOPLAY_SDK)/libwoplay_native.a \
   $(WOPLAY_SDK)/sdk/libgbs_emulation.a $(WOPLAY_SDK)/sdk/libgbs_core_common.a -lmbedcrypto
+ifeq ($(WOPLAY_EXIT_TRACE),1)
+TARGET := woplay-drastic-exitdiag
+BUILD := build_woplay_exitdiag
+APP_VERSION := $(APP_VERSION)-diag.4
+DEFINES += -DWOPLAY_EXIT_TRACE -DWOPLAY_EXIT_TRACE_VERSION=\"$(APP_VERSION)\"
+WOPLAY_LINK += -Wl,--wrap=__nx_win_exit,--wrap=fsdevUnmountAll,--wrap=fsExit,--wrap=timeExit \
+  -Wl,--wrap=hidExit,--wrap=appletExit,--wrap=smExit,--wrap=__nx_exit,--wrap=nvioctlNvmap_Free
+endif
 endif
 
 # --- unified renderer host --------------------------------------------------
@@ -192,6 +200,9 @@ ifeq ($(strip $(NO_NACP)),)
 $(OUTPUT).nro	:	$(OUTPUT).elf $(OUTPUT).nacp
 ifeq ($(WOPLAY_MODULE),1)
 $(OUTPUT).nacp : $(TOPDIR)/gbastation/module.json
+ifeq ($(WOPLAY_EXIT_TRACE),1)
+$(OUTPUT).nacp exit_trace.o : $(TOPDIR)/Makefile
+endif
 endif
 else
 $(OUTPUT).nro	:	$(OUTPUT).elf

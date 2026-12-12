@@ -9,6 +9,7 @@
 #include <string.h>
 
 #include "config.h"
+#include "exit_trace.h"
 #include "saltynx.h"
 #include "dfx_fxaa_frag_bin.h"
 #include "dfx_fxaa_hq_frag_bin.h"
@@ -54,7 +55,11 @@
 
 #define MAX_SWAP_IMAGES 8
 #define RENDER_FRAME_SLOTS 3
+#ifdef WOPLAY_MODULE
+#define TEXTURE_COUNT 13
+#else
 #define TEXTURE_COUNT 12
+#endif
 #define TEXTURE_TOP 0
 #define TEXTURE_BOTTOM 1
 #define TEXTURE_OVERLAY 2
@@ -67,6 +72,7 @@
 #define TEXTURE_BOTTOM_A 9
 #define TEXTURE_BOTTOM_B 10
 #define TEXTURE_BOTTOM_2X 11
+#define TEXTURE_MENU 12
 #define STANDARD_DESCRIPTOR_COUNT (TEXTURE_COUNT * 2)
 #define CUSTOM_DESCRIPTOR_COUNT 4
 #define DESCRIPTOR_SET_COUNT \
@@ -787,7 +793,12 @@ static int create_texture_resources(void) {
                               filtered))
     return 0;
 
-  for (int index = TEXTURE_TOP_A; index < TEXTURE_COUNT; index++) {
+#ifdef WOPLAY_MODULE
+  if (!create_sampled_texture(&g_textures[TEXTURE_MENU], panel_width, panel_height,
+                              VK_FORMAT_R8G8B8A8_UNORM, uploaded))
+    return 0;
+#endif
+  for (int index = TEXTURE_TOP_A; index <= TEXTURE_BOTTOM_2X; index++) {
     const VkImageView view = g_textures[index].view;
     const VkFramebufferCreateInfo framebuffer_info = {
       .sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO,
@@ -898,8 +909,12 @@ static int create_staging_buffer(void) {
   const VkDeviceSize copy_alignment =
       properties.limits.optimalBufferCopyOffsetAlignment;
   const VkDeviceSize ds_size = (VkDeviceSize)g_ds_width * g_ds_height * 4;
-  const VkDeviceSize overlay_size =
+  VkDeviceSize overlay_size =
       (VkDeviceSize)DRASTIC_OVERLAY_WIDTH * DRASTIC_OVERLAY_HEIGHT * 4;
+#ifdef WOPLAY_MODULE
+  const VkDeviceSize menu_size = (VkDeviceSize)panel_width * panel_height * 4;
+  if (menu_size > overlay_size) overlay_size = menu_size;
+#endif
   const VkDeviceSize area_size = (VkDeviceSize)160 * 560 * 4;
   const VkDeviceSize search_size = (VkDeviceSize)64 * 16 * 4;
   g_texture_offsets[TEXTURE_TOP] = 0;
@@ -909,6 +924,9 @@ static int create_staging_buffer(void) {
       g_texture_offsets[TEXTURE_BOTTOM] + ds_size, copy_alignment);
   g_texture_offsets[TEXTURE_OVERLAY_PORTRAIT] =
       g_texture_offsets[TEXTURE_OVERLAY];
+#ifdef WOPLAY_MODULE
+  g_texture_offsets[TEXTURE_MENU] = g_texture_offsets[TEXTURE_OVERLAY];
+#endif
   g_texture_offsets[TEXTURE_AREA] = align_device_size(
       g_texture_offsets[TEXTURE_OVERLAY] + overlay_size, copy_alignment);
   g_texture_offsets[TEXTURE_SEARCH] = align_device_size(
@@ -1831,6 +1849,9 @@ static DrawParameters texture_parameters(int effect, int mode, float width,
 }
 
 static int overlay_texture_index(const DrasticOverlayFrame *overlay) {
+#ifdef WOPLAY_MODULE
+  if (overlay && overlay->menu_rgba) return TEXTURE_MENU;
+#endif
   return overlay && overlay->height > overlay->width
       ? TEXTURE_OVERLAY_PORTRAIT : TEXTURE_OVERLAY;
 }
@@ -1851,6 +1872,16 @@ static void build_draws(const DrasticRuntimeConfig *config,
   g_draw_count = 0;
   g_vertex_count = 0;
   g_custom_draw_count = 0;
+#ifdef WOPLAY_MODULE
+  if (overlay && overlay->menu_rgba) {
+    const DrawParameters parameters = texture_parameters(
+        1, 2, (float)overlay->width, (float)overlay->height,
+        (float)g_extent.width, (float)g_extent.height);
+    add_rectangle(0, 0, g_extent.width, g_extent.height, 0, TEXTURE_MENU,
+                  DRASTIC_DFX_LINEAR, &parameters);
+    return;
+  }
+#endif
   if (config->video_filter == DRASTIC_FILTER_CUSTOM) {
     for (int index = 0; index < config->screen_count; index++)
       add_custom_rectangle(&config->screens[index], config->rotation);
@@ -1872,7 +1903,8 @@ static void build_draws(const DrasticRuntimeConfig *config,
       screen.color[3]=config->screen_opacity[screen_index];
       add_rectangle(rectangle->x, rectangle->y, rectangle->width,
                     rectangle->height, config->rotation,
-                    texture, chain->final_sampler,
+                    texture, config->output_sampling<0 ? chain->final_sampler :
+                        config->output_sampling ? DRASTIC_DFX_LINEAR : DRASTIC_DFX_NEAREST,
                     &screen);
     }
   }
@@ -2162,7 +2194,7 @@ static int record_commands(VkCommandBuffer command, uint32_t image_index,
     record_image_upload(command, &g_textures[TEXTURE_SEARCH],
                         g_staging_base + g_texture_offsets[TEXTURE_SEARCH]);
   }
-  if (!record_filter_chains(command, config)) return 0;
+  if (overlay_texture != TEXTURE_MENU && !record_filter_chains(command, config)) return 0;
 
   const VkClearValue clear = {.color = {{0.0f, 0.0f, 0.0f, 1.0f}}};
   const VkRenderPassBeginInfo render_begin = {
@@ -2174,7 +2206,7 @@ static int record_commands(VkCommandBuffer command, uint32_t image_index,
     .pClearValues = &clear,
   };
   vkCmdBeginRenderPass(command, &render_begin, VK_SUBPASS_CONTENTS_INLINE);
-  if (config->video_filter == DRASTIC_FILTER_CUSTOM &&
+  if (overlay_texture != TEXTURE_MENU && config->video_filter == DRASTIC_FILTER_CUSTOM &&
       !record_custom_final_draws(command,config)) {
     vkCmdEndRenderPass(command);
     return 0;
@@ -2454,6 +2486,13 @@ void drastic_renderer_present(const DrasticRuntimeConfig *config,
   }
   if (upload_screens) g_filter_valid[0] = g_filter_valid[1] = 0;
 
+  const int overlay_texture = overlay_texture_index(overlay);
+  const void *overlay_pixels = !overlay || !overlay->visible ? NULL :
+      overlay->menu_rgba ? (const void *)overlay->menu_rgba : overlay->pixels;
+  const int upload_overlay = overlay_pixels && overlay->generation != g_overlay_generation &&
+      overlay->width == (int)g_textures[overlay_texture].width &&
+      overlay->height == (int)g_textures[overlay_texture].height;
+
   uint32_t image_index = 0;
   const VkResult acquired = vkAcquireNextImageKHR(
       g_device, g_swapchain, UINT64_C(50000000), frame->acquired,
@@ -2479,16 +2518,12 @@ void drastic_renderer_present(const DrasticRuntimeConfig *config,
                             g_texture_offsets[TEXTURE_BOTTOM],
                         g_core_pixels + pixels);
   }
-  const int upload_overlay = overlay && overlay->visible && overlay->pixels &&
-      overlay->generation != g_overlay_generation;
-  const int overlay_texture = overlay_texture_index(overlay);
   if (upload_overlay) {
     const size_t bytes = (size_t)overlay->width * overlay->height *
                          sizeof(uint32_t);
-    if (bytes > (size_t)DRASTIC_OVERLAY_PIXELS * sizeof(uint32_t)) return;
     memcpy(g_staging_mapped + g_staging_base +
                g_texture_offsets[overlay_texture],
-           overlay->pixels, bytes);
+           overlay_pixels, bytes);
   }
   build_draws(config, overlay);
   if (!g_staging_coherent) {
@@ -2575,8 +2610,15 @@ void drastic_renderer_resume(void) {
 }
 
 void drastic_renderer_shutdown(void) {
-  if (g_device) vkDeviceWaitIdle(g_device);
+  if (g_device) {
+    drastic_exit_trace("Vulkan vkDeviceWaitIdle begin");
+    const VkResult result = vkDeviceWaitIdle(g_device);
+    drastic_exit_trace("Vulkan vkDeviceWaitIdle complete rc=%d", (int)result);
+    (void)result;
+  }
+  drastic_exit_trace("Vulkan LSFG teardown begin");
   lsfg_destroy_runtime();
+  drastic_exit_trace("Vulkan LSFG teardown complete");
   g_lsfg_init_attempted = 0;
   g_lsfg_device_capable = 0;
   g_lsfg_swapchain_compatible = 0;
@@ -2635,12 +2677,21 @@ void drastic_renderer_shutdown(void) {
       vkDestroyRenderPass(g_device, g_filter_render_pass, NULL);
     if (g_command_pool)
       vkDestroyCommandPool(g_device, g_command_pool, NULL);
-    if (g_swapchain)
+    if (g_swapchain) {
+      drastic_exit_trace("Vulkan vkDestroySwapchainKHR begin");
       vkDestroySwapchainKHR(g_device, g_swapchain, NULL);
+      drastic_exit_trace("Vulkan vkDestroySwapchainKHR complete");
+    }
+    drastic_exit_trace("Vulkan vkDestroyDevice begin");
     vkDestroyDevice(g_device, NULL);
+    drastic_exit_trace("Vulkan vkDestroyDevice complete");
   }
   if (g_surface) vkDestroySurfaceKHR(g_instance, g_surface, NULL);
-  if (g_instance) vkDestroyInstance(g_instance, NULL);
+  if (g_instance) {
+    drastic_exit_trace("Vulkan vkDestroyInstance begin");
+    vkDestroyInstance(g_instance, NULL);
+    drastic_exit_trace("Vulkan vkDestroyInstance complete");
+  }
   free(g_core_pixels);
   g_core_pixels = NULL;
   memset(g_textures, 0, sizeof(g_textures));

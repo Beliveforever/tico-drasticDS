@@ -15,6 +15,7 @@ typedef struct {
   int height;
   uint64_t generation;
   bool visible;
+  const uint8_t *menu_rgba; /* Full-screen menu in display orientation. */
 } DrasticOverlayFrame;
 
 typedef enum {
@@ -30,7 +31,7 @@ void overlay_set_rotation(int rotation);
 int overlay_width(void);
 int overlay_height(void);
 #ifdef WOPLAY_MODULE
-void overlay_woplay_menu(const uint8_t *rgba);
+void overlay_woplay_menu(const uint8_t *rgba, int width, int height);
 #endif
 void overlay_begin(void);
 void overlay_finish(void);
