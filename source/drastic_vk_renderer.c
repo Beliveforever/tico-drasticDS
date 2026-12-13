@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 #include "config.h"
 #include "exit_trace.h"
@@ -75,8 +76,18 @@
 #define TEXTURE_MENU 12
 #define STANDARD_DESCRIPTOR_COUNT (TEXTURE_COUNT * 2)
 #define CUSTOM_DESCRIPTOR_COUNT 4
+#ifdef WOPLAY_MODULE
+extern void ds_slang_setup(VkPhysicalDevice,VkDevice,VkQueue,unsigned);
+extern bool ds_slang_load(const char*,char*,size_t);
+extern VkImageView ds_slang_process(VkCommandBuffer,unsigned,unsigned,VkImage,unsigned,unsigned,unsigned,unsigned);
+extern void ds_slang_shutdown(void);
+static VkDescriptorSet slang_sets[RENDER_FRAME_SLOTS][2];
+static bool slang_active;
+#else
+#define slang_active false
+#endif
 #define DESCRIPTOR_SET_COUNT \
-  (STANDARD_DESCRIPTOR_COUNT + CUSTOM_DESCRIPTOR_COUNT)
+  (STANDARD_DESCRIPTOR_COUNT + CUSTOM_DESCRIPTOR_COUNT + 2 * RENDER_FRAME_SLOTS)
 #define MAX_DRAWS 8
 #define MAX_VERTICES (MAX_DRAWS * 6)
 
@@ -755,7 +766,7 @@ static int create_texture_resources(void) {
     return 0;
 
   const VkImageUsageFlags uploaded =
-      VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+      VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
   const VkImageUsageFlags filtered =
       VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
   if (!create_sampled_texture(&g_textures[TEXTURE_TOP], g_ds_width, g_ds_height,
@@ -900,6 +911,10 @@ static int create_texture_resources(void) {
     update_descriptor(g_filter_descriptors[screen][1], blend_textures,
                       linear_samplers);
   }
+#ifdef WOPLAY_MODULE
+  for (unsigned slot=0;slot<RENDER_FRAME_SLOTS;++slot)
+    for (unsigned i=0;i<2;++i)slang_sets[slot][i]=sets[next_set++];
+#endif
   return 1;
 }
 
@@ -1643,7 +1658,7 @@ static int build_custom_state(VkCustomState *state) {
   const VkImageUsageFlags filtered =
       VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
   const VkImageUsageFlags uploaded =
-      VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+      VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
   for (int index = 0; index < state->shader.texture_count; index++) {
     const DrasticCustomTexture *spec = &state->shader.textures[index];
     const VkSamplerCreateInfo sampler_info = {
@@ -1717,6 +1732,14 @@ static int build_custom_state(VkCustomState *state) {
 
 bool drastic_renderer_set_custom_shader(const char *relative_path,
                                         char *error, size_t error_size) {
+#ifdef WOPLAY_MODULE
+  const char *ext=relative_path?strrchr(relative_path,'.'):NULL;
+  slang_active=false;
+  if(ext&&(!strcasecmp(ext,".slangp")||!strcasecmp(ext,".slang"))){
+    slang_active=ds_slang_load(relative_path,error,error_size);
+    return slang_active;
+  }
+#endif
   if (g_custom.valid && relative_path &&
       !strcmp(g_custom.shader.relative_path, relative_path)) {
     if (error && error_size) error[0] = '\0';
@@ -1882,11 +1905,11 @@ static void build_draws(const DrasticRuntimeConfig *config,
     return;
   }
 #endif
-  if (config->video_filter == DRASTIC_FILTER_CUSTOM) {
+  if (config->video_filter == DRASTIC_FILTER_CUSTOM && !slang_active) {
     for (int index = 0; index < config->screen_count; index++)
       add_custom_rectangle(&config->screens[index], config->rotation);
   } else {
-    const DrasticDfxChain *chain = drastic_dfx_chain(config->video_filter);
+    const DrasticDfxChain *chain = drastic_dfx_chain(slang_active&&config->video_filter==DRASTIC_FILTER_CUSTOM?DRASTIC_FILTER_NEAREST:config->video_filter);
     for (int index = 0; index < config->screen_count; index++) {
       const DrasticScreenRect *rectangle = &config->screens[index];
       const int screen_index = rectangle->screen ? 1 : 0;
@@ -2051,7 +2074,7 @@ static int record_filter_chains(VkCommandBuffer command,
                                  const DrasticRuntimeConfig *config) {
   if (config->video_filter == DRASTIC_FILTER_CUSTOM)
     return record_custom_filter_chains(command, config);
-  const DrasticDfxChain *chain = drastic_dfx_chain(config->video_filter);
+  const DrasticDfxChain *chain = drastic_dfx_chain(slang_active&&config->video_filter==DRASTIC_FILTER_CUSTOM?DRASTIC_FILTER_NEAREST:config->video_filter);
   if (!chain->pass_count) return 1;
   const VkDeviceSize vertex_offset =
       g_staging_base + g_filter_vertex_offset;
@@ -2194,7 +2217,32 @@ static int record_commands(VkCommandBuffer command, uint32_t image_index,
     record_image_upload(command, &g_textures[TEXTURE_SEARCH],
                         g_staging_base + g_texture_offsets[TEXTURE_SEARCH]);
   }
-  if (overlay_texture != TEXTURE_MENU && !record_filter_chains(command, config)) return 0;
+  const bool slang = slang_active && config->video_filter==DRASTIC_FILTER_CUSTOM && overlay_texture!=TEXTURE_MENU;
+#ifdef WOPLAY_MODULE
+  if(slang){
+    for(unsigned i=0;i<2;++i){
+      const int texture=i?TEXTURE_BOTTOM:TEXTURE_TOP;
+      const unsigned sw=g_textures[texture].width,sh=g_textures[texture].height;
+      unsigned w=sw,h=sh;
+      for(int k=0;k<config->screen_count;++k){
+        const DrasticScreenRect* rect=&config->screens[k];
+        if((unsigned)rect->screen!=i||rect->width<=0||rect->height<=0)continue;
+        w=(config->rotation&1)?rect->height:rect->width;
+        h=(config->rotation&1)?rect->width:rect->height;
+        break;
+      }
+      const VkImageView output=ds_slang_process(command,g_frame_slot_cursor,i,g_textures[texture].image,sw,sh,w,h);
+      VkDescriptorImageInfo samples[3];
+      for(int j=0;j<3;++j)samples[j]=(VkDescriptorImageInfo){
+          g_samplers[DRASTIC_DFX_LINEAR],output?output:g_textures[texture].view,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+      const VkWriteDescriptorSet write={.sType=VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+        .dstSet=slang_sets[g_frame_slot_cursor][i],.descriptorCount=3,
+        .descriptorType=VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,.pImageInfo=samples};
+      vkUpdateDescriptorSets(g_device,1,&write,0,NULL);
+    }
+  }
+#endif
+  if (!slang && overlay_texture != TEXTURE_MENU && !record_filter_chains(command, config)) return 0;
 
   const VkClearValue clear = {.color = {{0.0f, 0.0f, 0.0f, 1.0f}}};
   const VkRenderPassBeginInfo render_begin = {
@@ -2206,7 +2254,7 @@ static int record_commands(VkCommandBuffer command, uint32_t image_index,
     .pClearValues = &clear,
   };
   vkCmdBeginRenderPass(command, &render_begin, VK_SUBPASS_CONTENTS_INLINE);
-  if (overlay_texture != TEXTURE_MENU && config->video_filter == DRASTIC_FILTER_CUSTOM &&
+  if (!slang && overlay_texture != TEXTURE_MENU && config->video_filter == DRASTIC_FILTER_CUSTOM &&
       !record_custom_final_draws(command,config)) {
     vkCmdEndRenderPass(command);
     return 0;
@@ -2219,8 +2267,11 @@ static int record_commands(VkCommandBuffer command, uint32_t image_index,
   for (uint32_t index = 0; index < g_draw_count; index++) {
     const DrawBatch *draw = &g_draws[index];
     if (draw->texture != bound_texture || draw->sampler != bound_sampler) {
-      const VkDescriptorSet descriptor =
-          g_textures[draw->texture].descriptors[draw->sampler];
+      VkDescriptorSet descriptor = g_textures[draw->texture].descriptors[draw->sampler];
+#ifdef WOPLAY_MODULE
+      if(slang&&(draw->texture==TEXTURE_TOP||draw->texture==TEXTURE_BOTTOM))
+        descriptor=slang_sets[g_frame_slot_cursor][draw->texture==TEXTURE_BOTTOM];
+#endif
       vkCmdBindDescriptorSets(command, VK_PIPELINE_BIND_POINT_GRAPHICS,
                               g_pipeline_layout, 0, 1, &descriptor,
                               0, NULL);
@@ -2362,9 +2413,17 @@ bool drastic_renderer_init(const DrasticRuntimeConfig *config) {
   if (!create_filter_pipelines()) {
     return false;
   }
+#ifdef WOPLAY_MODULE
+  ds_slang_setup(g_physical,g_device,g_queue,g_queue_family);
+#endif
   if (config && config->video_filter == DRASTIC_FILTER_CUSTOM &&
       !drastic_renderer_set_custom_shader(config->custom_shader, NULL, 0)) {
+#ifdef WOPLAY_MODULE
+    // A missing user preset must not prevent launching the game.
+    drastic_exit_trace("Custom filter failed, using nearest");
+#else
     return false;
+#endif
   }
   const VkSemaphoreCreateInfo semaphore_info = {
     .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO,
@@ -2450,8 +2509,12 @@ void drastic_renderer_present(const DrasticRuntimeConfig *config,
                               void *env, void *clazz,
                               const DrasticOverlayFrame *overlay,
                               bool consume_core_frame) {
-  if (config->video_filter == DRASTIC_FILTER_CUSTOM && !g_custom.valid)
-    return;
+  DrasticRuntimeConfig fallback;
+  if (config->video_filter == DRASTIC_FILTER_CUSTOM && !slang_active && !g_custom.valid) {
+    fallback=*config;
+    fallback.video_filter=DRASTIC_FILTER_NEAREST;
+    config=&fallback;
+  }
   const int upload_screens = consume_core_frame;
   const int defer_core_capture = consume_core_frame && g_low_latency;
   int core_frame_consumed = !consume_core_frame;
@@ -2616,6 +2679,10 @@ void drastic_renderer_shutdown(void) {
     drastic_exit_trace("Vulkan vkDeviceWaitIdle complete rc=%d", (int)result);
     (void)result;
   }
+#ifdef WOPLAY_MODULE
+  ds_slang_shutdown();
+  slang_active=false;
+#endif
   drastic_exit_trace("Vulkan LSFG teardown begin");
   lsfg_destroy_runtime();
   drastic_exit_trace("Vulkan LSFG teardown complete");

@@ -1215,7 +1215,9 @@
             },
             {
               "key": "Wrapper/CustomShader",
-              "label": "自定义着色器路径",
+              "label": "自定义着色器（Slang）",
+              "slang_control": true,
+              "description": "选择 .slangp 或 .slang 后自动启用自定义滤镜。",
               "default": "",
               "type": "string",
               "max_length": 767

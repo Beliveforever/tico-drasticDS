@@ -47,6 +47,10 @@ APP_TITLE := WoPlay DraStic
 APP_AUTHOR := WoPlay
 APP_VERSION := $(shell sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' "$(TOPDIR)/gbastation/module.json")
 BUILD := build_woplay
+TICO := $(TOPDIR)/../woplay-snes9x/tico
+GBS := $(TOPDIR)/../GBAStationEX
+INCLUDES += $(TICO) $(TICO)/../libretro $(TICO)/deps/SPIRV-Reflect $(GBS)/third_party/imgui $(GBS)/third_party/glslang
+SLANG_LIBS := $(GBS)/build/switch/third_party/glslang/glslang/libglslang.a $(GBS)/build/switch/third_party/glslang/glslang/libglslang-default-resource-limits.a
 WOPLAY_SDK ?= $(TOPDIR)/../GBAStationEX/build/native-switch
 DEFINES += -DWOPLAY_MODULE
 INCLUDES += $(TOPDIR)/../GBAStationEX/tools/cores/native
@@ -88,6 +92,7 @@ CFLAGS	:=	-Wall -Wextra $(OPTIMIZATION) -DNDEBUG -ffunction-sections -fdata-sect
 CFLAGS	+=	$(INCLUDE)
 CXXFLAGS	:= $(CFLAGS) -Wno-missing-field-initializers -std=gnu++20
 
+TicoShaderChain.o TicoSlang.o drastic_slang.o: CXXFLAGS += -DDISABLE_LOGGING -DTICO_FRAME_SLOTS=3 -DTICO_FIXED_QUAD_MVP -DTICO_STB_IMAGE_WRITE_EXTERNAL -DTICO_SHADER_CACHE_DIR=\"sdmc:/WoPlay/system/drastic/cache/slang/\"
 ASFLAGS	:=	$(ARCH)
 LDFLAGS	=	-specs=$(DEVKITPRO)/libnx/switch.specs $(ARCH) $(OPTIMIZATION) -Wl,-Map,$(notdir $*.map) \
 			-Wl,--gc-sections -Wl,--build-id=sha1
@@ -104,7 +109,7 @@ STORAGE_LIBS := $(STORAGE_BUILD)/_deps/libsmb2-build/lib/libsmb2.a \
 LIBDIRS	:= $(MESA_SDK) $(PORTLIBS) $(LIBNX)
 LIBS	:= -Wl,-u,vk_icdGetInstanceProcAddr \
 		-Wl,-u,vk_icdNegotiateLoaderICDInterfaceVersion -pthread \
-		-Wl,--start-group $(WOPLAY_LINK) $(STORAGE_LIBS) $(DEKO_LIBS) -lminizip \
+		-Wl,--start-group $(WOPLAY_LINK) $(STORAGE_LIBS) $(DEKO_LIBS) $(SLANG_LIBS) -lminizip \
 		-l:libGLESv2.a -l:libEGL.a -l:libvulkan.a -l:libglapi.a \
 		-l:libmesa_util_c11.a -l:libblake3.a -l:libmesa_util.a \
 		-l:libmesa_util_simd.a -l:libxmlconfig.a \
@@ -132,6 +137,11 @@ BINFILES	:=	$(foreach dir,$(DATA),$(notdir $(wildcard $(dir)/*.*)))
 
 #---------------------------------------------------------------------------------
 # link with g++ so mesa's C++ EGL/GLES pulls in libstdc++
+ifeq ($(WOPLAY_MODULE),1)
+export VPATH += $(TICO) $(TICO)/deps/SPIRV-Reflect
+CPPFILES += TicoShaderChain.cpp TicoSlang.cpp
+CFILES += spirv_reflect.c
+endif
 export LD	:=	$(CXX)
 
 export OFILES_BIN	:=	$(addsuffix .o,$(BINFILES))
