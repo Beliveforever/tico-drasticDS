@@ -1245,6 +1245,7 @@ int main(void) {
     if (open_menu) drastic_menu_open(menu);
 #ifdef WOPLAY_MODULE
     if (boot_frames == 0) wo_game_loaded();
+    wo_game_frame(!open_menu);
 #endif
     boot_frames++;
   }

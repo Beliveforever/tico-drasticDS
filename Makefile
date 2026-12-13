@@ -223,6 +223,10 @@ $(OUTPUT).elf	:	$(OFILES) $(STORAGE_LIBS) $(DEKO_LIBS) $(filter %.o %.a,$(WOPLAY
 
 $(OFILES_SRC)	: $(HFILES_BIN)
 
+# SPIRV-Reflect also ships a main.cpp in VPATH. Always link the emulator entry point.
+main.o: $(TOPDIR)/source/main.c $(TOPDIR)/Makefile
+	$(SILENTCMD)$(CC) -MMD -MP -MF $(DEPSDIR)/main.d $(CPPFLAGS) $(CFLAGS) -c $< -o $@ $(ERROR_FILTER)
+
 %.bin.o	%_bin.h :	%.bin
 	@echo $(notdir $<)
 	@$(bin2o)
