@@ -1,7 +1,7 @@
 {
   "id": "drastic",
   "name": "DraStic",
-  "version": "1.1.2",
+  "version": "1.1.3",
   "nro": "woplay-drastic.nro",
   "settings": "../../config/cores/drastic/settings.json",
   "displayPresetOptions": [
@@ -22,7 +22,6 @@
     "Wrapper/CustomBottomH",
     "Wrapper/CustomBottomOpacity",
     "Wrapper/VideoFilter",
-    "Wrapper/CustomShader",
     "Wrapper/Sampling",
     "Wrapper/FilterEnabled",
     "Wrapper/BackgroundEnabled",

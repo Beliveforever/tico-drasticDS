@@ -1090,7 +1090,7 @@
             },
             {
               "key": "Wrapper/Background",
-              "label": "边框图片路径",
+              "label": "遮罩图片",
               "default": "",
               "type": "string",
               "max_length": 767,
@@ -1115,15 +1115,15 @@
               "choices": [
                 {
                   "value": "contain",
-                  "label": "contain"
+                  "label": "完整显示"
                 },
                 {
                   "value": "fill",
-                  "label": "fill"
+                  "label": "裁剪填充"
                 },
                 {
                   "value": "stretch",
-                  "label": "stretch"
+                  "label": "拉伸铺满"
                 }
               ]
             }
@@ -1132,12 +1132,12 @@
       ]
     },
     {
-      "name": "滤镜",
+      "name": "着色器",
       "pausePage": "display",
-      "displayTab": "滤镜",
+      "displayTab": "着色器",
       "sections": [
         {
-          "title": "",
+          "title": "Vulkan · 内置效果",
           "options": [
             {
               "key": "Wrapper/Sampling",
@@ -1161,7 +1161,7 @@
             },
             {
               "key": "Wrapper/FilterEnabled",
-              "label": "滤镜开关",
+              "label": "启用着色器",
               "type": "enum",
               "default": "true",
               "choices": [
@@ -1177,61 +1177,89 @@
             },
             {
               "key": "Wrapper/VideoFilter",
-              "label": "滤镜预设",
+              "label": "内置着色器",
               "default": "nearest",
               "type": "enum",
+              "menu_list": true,
+              "menu_groups": {
+                "基础": "保留原始像素，或轻微平滑放大后的边缘。",
+                "液晶屏": "模拟掌机液晶像素，可搭配原机色彩或增艳效果。",
+                "色彩": "还原 NDS 屏幕色彩，或提高画面饱和度。",
+                "抗锯齿": "柔化 3D 模型和斜线边缘，减轻锯齿。",
+                "像素放大": "保持像素轮廓，同时改善放大后的清晰度。",
+                "xBR 2× / 4×": "放大像素画，平滑曲线和斜边。",
+                "xBR 5×": "精细处理像素边缘，部分游戏可能需要更多性能。",
+                "xBR 5× 轻量": "低负载版本适合优先保证游戏流畅度。",
+                "CRT": "在平滑边缘的同时模拟显像管扫描线。",
+                "SABR": "沿像素边缘平滑放大，适合 2D 精灵和文字。"
+              },
               "choices": [
-                {
-                  "value": "nearest",
-                  "label": "nearest"
-                },
-                {
-                  "value": "linear",
-                  "label": "linear"
-                },
-                {
-                  "value": "quilez",
-                  "label": "quilez"
-                },
-                {
-                  "value": "scanline",
-                  "label": "scanline"
-                },
-                {
-                  "value": "scale2x",
-                  "label": "scale2x"
-                },
-                {
-                  "value": "hq2x",
-                  "label": "hq2x"
-                },
-                {
-                  "value": "fxaa",
-                  "label": "fxaa"
-                },
-                {
-                  "value": "fxaa_hq",
-                  "label": "fxaa_hq"
-                },
-                {
-                  "value": "smaa",
-                  "label": "smaa"
-                },
-                {
-                  "value": "custom",
-                  "label": "自定义"
-                }
-              ],
-              "menu_list": true
-            },
-            {
-              "key": "Wrapper/CustomShader",
-              "label": "自定义着色器 · Vulkan / Slang",
-              "slang_control": true,
-              "description": "选择 .slangp 或 .slang 后自动启用自定义滤镜。",
-              "default": "",
-              "type": "string",
-              "max_length": 767
+                {"value": "nearest", "label": "最近邻 · 原始像素", "group": "基础"},
+                {"value": "linear", "label": "线性 · 柔和", "group": "基础"},
+                {"value": "quilez", "label": "Quilez · 锐利平滑", "group": "基础"},
+                {"value": "custom", "label": "LCD 1×", "group": "液晶屏"},
+                {"value": "Bundled/lcd1x+natural_vision.dfx", "label": "LCD 1× + 自然增艳", "group": "液晶屏"},
+                {"value": "Bundled/lcd1x+nds_color.dfx", "label": "LCD 1× + NDS 原色", "group": "液晶屏"},
+                {"value": "Bundled/lcd1x+nds_color+natural_vision.dfx", "label": "LCD 1× + NDS 原色 + 自然增艳", "group": "液晶屏"},
+                {"value": "Bundled/zfast_lcd.dfx", "label": "ZFast LCD", "group": "液晶屏"},
+                {"value": "Bundled/zfast_lcd+dsi_color.dfx", "label": "ZFast LCD + DSi 原色", "group": "液晶屏"},
+                {"value": "Bundled/zfast_lcd+dslite_color.dfx", "label": "ZFast LCD + DS Lite 原色", "group": "液晶屏"},
+                {"value": "Bundled/zfast_lcd+natural_vision.dfx", "label": "ZFast LCD + 自然增艳", "group": "液晶屏"},
+                {"value": "Bundled/zfast_lcd+nds_color.dfx", "label": "ZFast LCD + NDS 原色", "group": "液晶屏"},
+                {"value": "Bundled/zfast_lcd+dslite_color+natural_vision.dfx", "label": "ZFast LCD + DS Lite 原色 + 自然增艳", "group": "液晶屏"},
+                {"value": "Bundled/zfast_lcd+nds_color+natural_vision.dfx", "label": "ZFast LCD + NDS 原色 + 自然增艳", "group": "液晶屏"},
+                {"value": "Bundled/natural_vision.dfx", "label": "自然增艳", "group": "色彩"},
+                {"value": "Bundled/nds_color.dfx", "label": "NDS 原色", "group": "色彩"},
+                {"value": "fxaa", "label": "FXAA · 快速", "group": "抗锯齿"},
+                {"value": "fxaa_hq", "label": "FXAA · 高质量", "group": "抗锯齿"},
+                {"value": "smaa", "label": "SMAA · 边缘平滑", "group": "抗锯齿"},
+                {"value": "scale2x", "label": "Scale2X", "group": "像素放大"},
+                {"value": "hq2x", "label": "HQ2X", "group": "像素放大"},
+                {"value": "Bundled/sharp_bilinear.dfx", "label": "锐利双线性", "group": "像素放大"},
+                {"value": "Bundled/sharp_bilinear+natural_vision.dfx", "label": "锐利双线性 + 自然增艳", "group": "像素放大"},
+                {"value": "Bundled/sharp_bilinear+nds_color.dfx", "label": "锐利双线性 + NDS 原色", "group": "像素放大"},
+                {"value": "Bundled/sharp_bilinear+nds_color+natural_vision.dfx", "label": "锐利双线性 + NDS 原色 + 自然增艳", "group": "像素放大"},
+                {"value": "Bundled/xbr-sabr/2XBR_v3.7C_1x.dfx", "label": "2XBR 3.7C · 1×", "group": "xBR 2× / 4×"},
+                {"value": "Bundled/xbr-sabr/2XBR_v3.7C_2x.dfx", "label": "2XBR 3.7C · 2×", "group": "xBR 2× / 4×"},
+                {"value": "Bundled/xbr-sabr/2XBR_v3.7C_3x(Full).dfx", "label": "2XBR 3.7C · 3× 完整版", "group": "xBR 2× / 4×"},
+                {"value": "Bundled/xbr-sabr/4XBR_v1.1_Low configuration.dfx", "label": "4XBR 1.1 · 低负载", "group": "xBR 2× / 4×"},
+                {"value": "Bundled/xbr-sabr/5XBR_v3.5a_Very High Configuration.dfx", "label": "5XBR 3.5a · 极高画质", "group": "xBR 5×"},
+                {"value": "Bundled/xbr-sabr/5XBR_v3.5b_Very High Configuration.dfx", "label": "5XBR 3.5b · 极高画质", "group": "xBR 5×"},
+                {"value": "Bundled/xbr-sabr/5XBR_v3.7A_1x.dfx", "label": "5XBR 3.7A · 1×", "group": "xBR 5×"},
+                {"value": "Bundled/xbr-sabr/5XBR_v3.7A_2x.dfx", "label": "5XBR 3.7A · 2×", "group": "xBR 5×"},
+                {"value": "Bundled/xbr-sabr/5XBR_v3.7A_3x(Full).dfx", "label": "5XBR 3.7A · 3× 完整版", "group": "xBR 5×"},
+                {"value": "Bundled/xbr-sabr/5XBR_v3.7B_1x.dfx", "label": "5XBR 3.7B · 1×", "group": "xBR 5×"},
+                {"value": "Bundled/xbr-sabr/5XBR_v3.7B_2x.dfx", "label": "5XBR 3.7B · 2×", "group": "xBR 5×"},
+                {"value": "Bundled/xbr-sabr/5XBR_v3.7B_3x(Full).dfx", "label": "5XBR 3.7B · 3× 完整版", "group": "xBR 5×"},
+                {"value": "Bundled/xbr-sabr/5XBR_v3.7C_1x.dfx", "label": "5XBR 3.7C · 1×", "group": "xBR 5×"},
+                {"value": "Bundled/xbr-sabr/5XBR_v3.7C_2x.dfx", "label": "5XBR 3.7C · 2×", "group": "xBR 5×"},
+                {"value": "Bundled/xbr-sabr/5XBR_v3.7C_3x(Full).dfx", "label": "5XBR 3.7C · 3× 完整版", "group": "xBR 5×"},
+                {"value": "Bundled/xbr-sabr/5XBR_v3.7a_High Configuration.dfx", "label": "5XBR 3.7a · 高画质", "group": "xBR 5×"},
+                {"value": "Bundled/xbr-sabr/5XBR_v4.0_1x(Full).dfx", "label": "5XBR 4.0 · 1× 完整版", "group": "xBR 5×"},
+                {"value": "Bundled/xbr-sabr/5XBR_v4.0_High Configuration.dfx", "label": "5XBR 4.0 · 高画质", "group": "xBR 5×"},
+                {"value": "Bundled/xbr-sabr/5XBR_v1.1_Low configuration.dfx", "label": "5XBR 1.1 · 低负载", "group": "xBR 5× 轻量"},
+                {"value": "Bundled/xbr-sabr/5XBR_v3.5a_Low Configuration.dfx", "label": "5XBR 3.5a · 低负载", "group": "xBR 5× 轻量"},
+                {"value": "Bundled/xbr-sabr/5XBR_v3.7_Low configuration.dfx", "label": "5XBR 3.7 · 低负载", "group": "xBR 5× 轻量"},
+                {"value": "Bundled/xbr-sabr/5XBR_v3.7a_Low Configuration.dfx", "label": "5XBR 3.7a · 低负载", "group": "xBR 5× 轻量"},
+                {"value": "Bundled/xbr-sabr/5XBR_v3.7a_Very Low Configuration.dfx", "label": "5XBR 3.7a · 极低负载", "group": "xBR 5× 轻量"},
+                {"value": "Bundled/xbr-sabr/5XBR_v4.0_Low Configuration.dfx", "label": "5XBR 4.0 · 低负载", "group": "xBR 5× 轻量"},
+                {"value": "scanline", "label": "扫描线", "group": "CRT"},
+                {"value": "Bundled/xbr-sabr/5XBR_v3.7A + CRT_1x(Full).dfx", "label": "5XBR 3.7A CRT · 1× 完整版", "group": "CRT"},
+                {"value": "Bundled/xbr-sabr/5XBR_v3.7C + CRT_x1(Full).dfx", "label": "5XBR 3.7C CRT · 1× 完整版", "group": "CRT"},
+                {"value": "Bundled/xbr-sabr/5XBR_v3.7_CRT + Low Configuration.dfx", "label": "5XBR 3.7 · CRT 低负载", "group": "CRT"},
+                {"value": "Bundled/xbr-sabr/5XBR_v3.7a_CRT + Low Configuration.dfx", "label": "5XBR 3.7a · CRT 低负载", "group": "CRT"},
+                {"value": "Bundled/xbr-sabr/5XBR_v3.7a_CRT + Very Low Configuration.dfx", "label": "5XBR 3.7a · CRT 极低负载", "group": "CRT"},
+                {"value": "Bundled/xbr-sabr/5XBR_v4.0 + CRT_x1(Full).dfx", "label": "5XBR 4.0 CRT · 1× 完整版", "group": "CRT"},
+                {"value": "Bundled/xbr-sabr/5XBR_v4.0_CRT + Low Configuration.dfx", "label": "5XBR 4.0 · CRT 低负载", "group": "CRT"},
+                {"value": "Bundled/xbr-sabr/SABR_v3.0.dfx", "label": "SABR 3.0", "group": "SABR"},
+                {"value": "Bundled/xbr-sabr/SABR_v3.0_1x.dfx", "label": "SABR 3.0 · 1×", "group": "SABR"},
+                {"value": "Bundled/xbr-sabr/SABR_v3.0_Optimized.dfx", "label": "SABR 3.0 · 优化", "group": "SABR"},
+                {"value": "Bundled/xbr-sabr/SABR_v3.0_Optimized_1x.dfx", "label": "SABR 3.0 · 优化 · 1×", "group": "SABR"},
+                {"value": "Bundled/xbr-sabr/SABR_v3.0_Optimized_2x.dfx", "label": "SABR 3.0 · 优化 · 2×", "group": "SABR"},
+                {"value": "Bundled/xbr-sabr/SABR_v3.0_Optimized_lq.dfx", "label": "SABR 3.0 · 优化 · 轻量", "group": "SABR"},
+                {"value": "Bundled/xbr-sabr/SABR_v3.0_Optimized_lq_1x.dfx", "label": "SABR 3.0 · 优化 · 轻量 · 1×", "group": "SABR"},
+                {"value": "Bundled/xbr-sabr/SABR_v3.0_Optimized_lq_2x.dfx", "label": "SABR 3.0 · 优化 · 轻量 · 2×", "group": "SABR"}
+              ]
             }
           ]
         }

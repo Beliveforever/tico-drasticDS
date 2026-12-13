@@ -120,7 +120,7 @@ static DrasticLayoutMode read_layout(void) {
   return DRASTIC_LAYOUT_HORIZONTAL;
 }
 
-static DrasticVideoFilter read_filter(void) {
+static DrasticVideoFilter read_filter(DrasticRuntimeConfig *config) {
   const char *filter = prefs_get_string(
       "Wrapper/VideoFilter",
       prefs_get_string("Wrapper/TextureFilter", "nearest"));
@@ -136,7 +136,21 @@ static DrasticVideoFilter read_filter(void) {
   if (!strcmp(filter, "fxaa")) return DRASTIC_FILTER_FXAA;
   if (!strcmp(filter, "fxaa_hq")) return DRASTIC_FILTER_FXAA_HQ;
   if (!strcmp(filter, "smaa")) return DRASTIC_FILTER_SMAA;
-  if (!strcmp(filter, "custom")) return DRASTIC_FILTER_CUSTOM;
+#ifdef WOPLAY_MODULE
+  // Preserve the old enum value for upgrades. Never load a saved external path.
+  if (!strcmp(filter, "custom")) filter = "Bundled/lcd1x.dfx";
+  if (!strncmp(filter, "Bundled/", 8) && !strstr(filter, "..") &&
+      strlen(filter) < sizeof(config->custom_shader)) {
+    snprintf(config->custom_shader, sizeof(config->custom_shader), "%s", filter);
+    return DRASTIC_FILTER_CUSTOM;
+  }
+#else
+  if (!strcmp(filter, "custom")) {
+    snprintf(config->custom_shader, sizeof(config->custom_shader), "%s",
+             prefs_get_string("Wrapper/CustomShader", ""));
+    return DRASTIC_FILTER_CUSTOM;
+  }
+#endif
   return DRASTIC_FILTER_NEAREST;
 }
 
@@ -199,15 +213,13 @@ void drastic_config_load(DrasticRuntimeConfig *config) {
   config->custom_aspect_lock =
       prefs_get_bool("Wrapper/CustomAspectLock", true);
   config->low_latency = prefs_get_bool("Wrapper/LowLatency", true);
-  config->video_filter = read_filter();
+  config->video_filter = read_filter(config);
   config->output_sampling = -1;
 #ifdef WOPLAY_MODULE
   const char* sampling=prefs_get_string("Wrapper/Sampling","preset");
   if(!strcmp(sampling,"linear")) config->output_sampling=1;
   else if(!strcmp(sampling,"nearest")) config->output_sampling=0;
 #endif
-  snprintf(config->custom_shader, sizeof(config->custom_shader), "%s",
-           prefs_get_string("Wrapper/CustomShader", ""));
   config->show_fps = prefs_get_bool("Drastic/ShowFPS", false);
   snprintf(config->background, sizeof(config->background), "%s",
            prefs_get_string("Wrapper/Background", ""));
