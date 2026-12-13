@@ -61,6 +61,7 @@
 #define TEXTURE_ARTWORK 13
 #define TEXTURE_COUNT 14
 static uint64_t g_artwork_generation = UINT64_MAX;
+static bool g_artwork_fallback;
 #else
 #define TEXTURE_COUNT 12
 #endif
@@ -2351,6 +2352,7 @@ bool drastic_renderer_init(const DrasticRuntimeConfig *config) {
   g_overlay_generation = UINT64_MAX;
 #ifdef WOPLAY_MODULE
   g_artwork_generation = UINT64_MAX;
+  g_artwork_fallback = false;
 #endif
   g_frame_slot_cursor = 0;
   memset(g_frame_slots, 0, sizeof(g_frame_slots));
@@ -2562,11 +2564,16 @@ void drastic_renderer_present(const DrasticRuntimeConfig *config,
 
   bool artwork = false;
 #ifdef WOPLAY_MODULE
-  const DrasticOverlayFrame *art = overlay && overlay->menu_rgba ? NULL :
-      drastic_background_artwork(config);
-  if (art) artwork = prepare_artwork(art);
+  // A failed GPU upload uses the composited fallback until resume. Switching
+  // between both paths each frame would invalidate the generation every draw.
+  const DrasticOverlayFrame *art = g_artwork_fallback || (overlay && overlay->menu_rgba)
+      ? NULL : drastic_background_artwork(config);
+  if (art) {
+    artwork = prepare_artwork(art);
+    g_artwork_fallback = !artwork;
+  }
   // Even a standalone HUD needs the same generation sequence as a composed one.
-  overlay = drastic_background_compose(art ? NULL : config, panel_width, panel_height, overlay);
+  overlay = drastic_background_compose(artwork ? NULL : config, panel_width, panel_height, overlay);
 #endif
   const int overlay_texture = overlay_texture_index(overlay);
   const void *overlay_pixels = !overlay || !overlay->visible ? NULL :
@@ -2659,8 +2666,11 @@ void drastic_renderer_present(const DrasticRuntimeConfig *config,
     .pImageIndices = &image_index,
   };
   const int requested = lsfg_requested();
-  if (requested) {
-    if (!g_lsfg_swapchain_compatible || !lsfg_try_create()) return;
+  // An acquired image must still be presented when LSFG cannot initialize.
+  const bool interpolate = requested && g_lsfg_swapchain_compatible && lsfg_try_create();
+  if (requested && !interpolate)
+    __atomic_store_n(&g_lsfg_enabled_requested, 0, __ATOMIC_RELEASE);
+  if (interpolate) {
     VkResult present_result = VK_ERROR_INITIALIZATION_FAILED;
     if (!lsfg_nx_present(g_lsfg_runtime, g_queue, &present,
                          &present_result))
@@ -2695,6 +2705,7 @@ void drastic_renderer_resume(void) {
   g_overlay_generation = UINT64_MAX;
 #ifdef WOPLAY_MODULE
   g_artwork_generation = UINT64_MAX;
+  g_artwork_fallback = false;
 #endif
 }
 

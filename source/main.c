@@ -1190,7 +1190,7 @@ int main(void) {
       drastic_input_sampler_update_runtime(
           input_sampler, &runtime, !drastic_menu_is_open(menu));
 #ifdef WOPLAY_MODULE
-      if (drastic_menu_is_open(menu) && drastic_renderer_is_deko3d()) continue;
+      if (!drastic_menu_is_open(menu) || drastic_renderer_is_deko3d()) continue;
 #endif
       drastic_renderer_present(&runtime, core.renderFrame, fake_env, clazz,
                                overlay_frame(), false);

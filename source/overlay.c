@@ -175,11 +175,10 @@ void overlay_draw_hud(bool show_fps, float fps, bool fast_forward) {
       snprintf(label, sizeof(label), "FPS %d.%d",
                fps_tenth / 10, fps_tenth % 10);
     const int width = 36 + overlay_text_width(OVERLAY_TEXT_SMALL, "FPS 999.9");
-    overlay_fill_round_rect(right - width, top, width, HUD_HEIGHT, 10,
+    overlay_fill_round_rect(HUD_MARGIN, top, width, HUD_HEIGHT, 10,
                             background);
-    overlay_draw_text(right - width + 16, top + 6, OVERLAY_TEXT_SMALL,
+    overlay_draw_text(HUD_MARGIN + 16, top + 6, OVERLAY_TEXT_SMALL,
                       text, label);
-    top += HUD_HEIGHT + HUD_GAP;
   }
   if (fast_forward) {
     const char *label = "Fast forward";

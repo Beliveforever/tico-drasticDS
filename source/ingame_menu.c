@@ -101,6 +101,7 @@ struct DrasticIngameMenu {
   int editor_screen;
 #ifdef WOPLAY_MODULE
   uint32_t *preview_pixels;
+  bool settings_dirty;
 #endif
 };
 
@@ -2212,10 +2213,14 @@ static void reload_woplay_menu_settings(DrasticIngameMenu *menu) {
   *menu->state_slot = prefs_get_int("Wrapper/StateSlot", *menu->state_slot);
 
   char error[192] = {0};
-  if (strcmp(previous.background, config->background) != 0 &&
-      !drastic_background_select(config, config->background,
-                                 CACHE_DIR "/backgrounds", error, sizeof(error)))
+  if (!strcmp(previous.background, config->background)) {
+    memcpy(config->background_cache, previous.background_cache, sizeof(config->background_cache));
+  } else if (!drastic_background_select(config, config->background,
+                                 CACHE_DIR "/backgrounds", error, sizeof(error))) {
+    memcpy(config->background, previous.background, sizeof(config->background));
+    memcpy(config->background_cache, previous.background_cache, sizeof(config->background_cache));
     woplay_core_log(3, "background", error);
+  }
   if (config->video_filter == DRASTIC_FILTER_CUSTOM &&
       (previous.video_filter != DRASTIC_FILTER_CUSTOM ||
        strcmp(previous.custom_shader, config->custom_shader) != 0) &&
@@ -2297,7 +2302,7 @@ static void woplay_menu_frame(DrasticIngameMenu *menu) {
     drastic_deko_renderer_present_menu(pixels, frame.renderWidth, frame.renderHeight);
   else
     overlay_woplay_menu(pixels, frame.renderWidth, frame.renderHeight);
-  if (frame.changed) reload_woplay_menu_settings(menu);
+  if (frame.changed) menu->settings_dirty = true;
   switch (frame.action) {
     case WoResume: drastic_menu_close(menu,true); break;
     case WoSave: case WoLoad:
@@ -2370,6 +2375,14 @@ void drastic_menu_close(DrasticIngameMenu *menu, bool resume_core) {
   }
   menu->open = 0;
   overlay_hide();
+#ifdef WOPLAY_MODULE
+  // Apply the final layout only after the menu worker has released its preview.
+  if (resume_core && menu->settings_dirty) {
+    reload_woplay_menu_settings(menu);
+    if (drastic_renderer_is_vulkan()) drastic_renderer_resume();
+  }
+  menu->settings_dirty = false;
+#endif
   if (resume_core && menu->core.pause_system)
     menu->core.pause_system(menu->core.env, menu->core.clazz, 0);
 }
