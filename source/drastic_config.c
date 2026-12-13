@@ -215,6 +215,7 @@ void drastic_config_load(DrasticRuntimeConfig *config) {
            prefs_get_string("Wrapper/BackgroundCache", ""));
 #ifdef WOPLAY_MODULE
   config->background_cache[0]=0;
+  config->background_above = !strcmp(prefs_get_string("overlayLayer","below"), "above");
   if (!prefs_get_bool("Wrapper/BackgroundEnabled",true)) config->background[0]=0;
 #endif
   const char *background_fit = prefs_get_string("Wrapper/BackgroundFit", "contain");

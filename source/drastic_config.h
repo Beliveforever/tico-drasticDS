@@ -72,6 +72,7 @@ typedef struct {
   char custom_shader[DRASTIC_CUSTOM_SHADER_PATH_MAX];
   char background[1024];
   char background_cache[1024];
+  bool background_above;
   int background_fit; /* 0 = contain, 1 = fill, 2 = stretch */
   int show_fps;
   int volume;

@@ -209,8 +209,8 @@ static void clear_image_screens(int width, int height, int pw, int ph) {
   }
 }
 
-static void rebuild(const DrasticRuntimeConfig *config, int pw, int ph) {
-  g_rotation = config->rotation;
+static void rebuild(const DrasticRuntimeConfig *config, int pw, int ph, bool separate) {
+  g_rotation = separate ? 0 : config->rotation;
   g_fit = config->background_fit;
   g_panel_width = pw; g_panel_height = ph;
   g_count = config->screen_count;
@@ -243,11 +243,16 @@ static void rebuild(const DrasticRuntimeConfig *config, int pw, int ph) {
       const int sy=rows[(int)(v*DRASTIC_OVERLAY_HEIGHT)];
       g_background[(size_t)y*width+x]=sx<0 || sy<0 ? 0 : g_source[(size_t)sy*g_source_width+sx];
     }
-    clear_image_screens(width,height,pw,ph);
+    if (!separate) clear_image_screens(width,height,pw,ph);
     uint32_t alpha=0;
     for (size_t i=0;i<DRASTIC_OVERLAY_PIXELS;i++) alpha|=g_background[i];
     g_background_visible=(alpha>>24)!=0;
     g_frame.width=width; g_frame.height=height; g_dirty=true;
+    if (separate) {
+      g_frame.pixels=g_background;
+      g_frame.visible=g_background_visible;
+      g_frame.generation=++g_generation;
+    }
     return;
   }
   for (int y = 0; y < height; ++y) for (int x = 0; x < width; ++x) {
@@ -271,13 +276,22 @@ static void rebuild(const DrasticRuntimeConfig *config, int pw, int ph) {
   g_dirty = true;
 }
 
+const DrasticOverlayFrame *drastic_background_artwork(const DrasticRuntimeConfig *config) {
+  if (!config || !g_enabled || !g_source) return NULL;
+  // Fit to the physical panel once. Rotation, swapping screens and HUD updates
+  // must neither rotate the artwork nor cause another texture upload.
+  if (g_frame.pixels != g_background || !g_panel_width || g_fit != config->background_fit)
+    rebuild(config,DRASTIC_OVERLAY_WIDTH,DRASTIC_OVERLAY_HEIGHT,true);
+  return &g_frame;
+}
+
 const DrasticOverlayFrame *drastic_background_compose(
     const DrasticRuntimeConfig *config, int pw, int ph, const DrasticOverlayFrame *ui) {
   if ((ui && ui->menu_rgba) || !g_enabled || !g_background || !config || pw <= 0 || ph <= 0 ||
       config->screen_count < 0 || config->screen_count > 3) return passthrough(ui);
-  if (g_panel_width != pw || g_panel_height != ph || g_rotation != config->rotation ||
+  if (g_frame.pixels == g_background || g_panel_width != pw || g_panel_height != ph || g_rotation != config->rotation ||
       g_fit != config->background_fit || g_count != config->screen_count ||
-      memcmp(g_rects, config->screens, sizeof(g_rects))) rebuild(config, pw, ph);
+      memcmp(g_rects, config->screens, sizeof(g_rects))) rebuild(config, pw, ph, false);
   const bool visible = ui && ui->visible && ui->pixels &&
       ui->width == g_frame.width && ui->height == g_frame.height;
   if (g_dirty || visible != g_ui_visible ||

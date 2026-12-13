@@ -7,19 +7,21 @@
 #include <cstring>
 #include <strings.h>
 #include <cstdlib>
+#include <stdexcept>
 
 // Decode LUTs with the same image loader as overlays.
 extern "C" unsigned char* stbi_load(const char* file, int* w, int* h, int* components, int desired) {
-    *components = 4;
+    if (components) *components = 4;
     return desired == 4 ? wo_load_overlay_rgba(file, w, h) : nullptr;
 }
 extern "C" void stbi_image_free(void* pixels) { std::free(pixels); }
 
 namespace TicoVulkan {
-// Adapter for the SFC shader chain. Only the upload command pool belongs to us.
-// The game owns the Vulkan device, queue, frame submission and presentation.
+// The game owns the device, queue and resettable command pool. Allocate one
+// upload command buffer for the two chains and reuse it after the queue drains.
 static Context s_ctx;
 static VkCommandPool s_commandPool;
+static VkCommandBuffer s_upload;
 static unsigned slot;
 static std::array<std::vector<std::function<void()>>, kFramesInFlight> deferred;
 const Context& Ctx() { return s_ctx; }
@@ -55,27 +57,22 @@ bool FindMemoryType(uint32_t typeBits, VkMemoryPropertyFlags props, uint32_t &in
 
 VkCommandBuffer BeginOneShot()
 {
-    VkCommandBufferAllocateInfo ai = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
-    ai.commandPool = s_commandPool;
-    ai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-    ai.commandBufferCount = 1;
-    VkCommandBuffer cmd = VK_NULL_HANDLE;
-    vkAllocateCommandBuffers(s_ctx.device, &ai, &cmd);
     VkCommandBufferBeginInfo bi = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-    vkBeginCommandBuffer(cmd, &bi);
-    return cmd;
+    if (!s_upload || !Check(vkBeginCommandBuffer(s_upload, &bi), "vkBeginCommandBuffer"))
+        throw std::runtime_error("Cannot begin Slang upload");
+    return s_upload;
 }
 
 void EndOneShot(VkCommandBuffer cmd)
 {
-    vkEndCommandBuffer(cmd);
     VkSubmitInfo si = {VK_STRUCTURE_TYPE_SUBMIT_INFO};
     si.commandBufferCount = 1;
     si.pCommandBuffers = &cmd;
-    vkQueueSubmit(s_ctx.queue, 1, &si, VK_NULL_HANDLE);
-    vkQueueWaitIdle(s_ctx.queue);
-    vkFreeCommandBuffers(s_ctx.device, s_commandPool, 1, &cmd);
+    if (!Check(vkEndCommandBuffer(cmd), "vkEndCommandBuffer") ||
+        !Check(vkQueueSubmit(s_ctx.queue, 1, &si, VK_NULL_HANDLE), "vkQueueSubmit") ||
+        !Check(vkQueueWaitIdle(s_ctx.queue), "vkQueueWaitIdle"))
+        throw std::runtime_error("Cannot submit Slang upload");
 }
 
 void TransitionImage(VkCommandBuffer cmd, VkImage image, uint32_t mipLevels,
@@ -228,7 +225,10 @@ static std::array<std::unique_ptr<TicoShaderChain>, 2> chains;
 static bool initialized=false;
 static std::string current;
 
-extern "C" void ds_slang_setup(VkPhysicalDevice gpu,VkDevice device,VkQueue queue,unsigned family){
+extern "C" void ds_slang_setup(VkPhysicalDevice gpu,VkDevice device,VkQueue queue,unsigned family,VkCommandPool pool){
+    if(!gpu || !device || !queue || !pool)return;
+    s_commandPool=pool;
+    slot=0;
     s_ctx.gpu=gpu;
     s_ctx.device=device;
     s_ctx.queue=queue;
@@ -245,40 +245,59 @@ static void release(){
 extern "C" void ds_slang_shutdown(){
     if(!initialized)return;
     release();
-    if(s_commandPool)vkDestroyCommandPool(s_ctx.device,s_commandPool,nullptr);
+    if(s_upload)vkFreeCommandBuffers(s_ctx.device,s_commandPool,1,&s_upload);
+    s_upload=VK_NULL_HANDLE;
     s_commandPool=VK_NULL_HANDLE;
     TicoSlang::Shutdown();
     s_ctx={};
     initialized=false;
 }
 extern "C" bool ds_slang_load(const char* path,char* message,size_t length){
-    if(!initialized||!path)return false;
-    if(current==path&&!current.empty())return true;
-    WaitIdle();
-    release();
-    std::string error;
-    for(auto& chain:chains){
-        chain=std::make_unique<TicoShaderChain>();
-        if(!chain->Init()||!chain->LoadPreset(path,error)){
-            if(error.empty())error="Cannot initialize Slang";
-            woplay_core_log(4,"Slang",error.c_str());
-            if(message&&length)snprintf(message,length,"%s",error.c_str());
-            release();
-            return false;
+    const auto fail=[&](const char* reason){
+        woplay_core_log(4,"Slang",reason);
+        if(message && length)snprintf(message,length,"%s",reason);
+        return false;
+    };
+    if(!initialized || !path || !*path)return fail("Slang renderer or shader path unavailable");
+    if(current==path)return true;
+    if(!Check(vkQueueWaitIdle(s_ctx.queue),"vkQueueWaitIdle"))return fail("Slang queue unavailable");
+    if(!s_upload){
+        VkCommandBufferAllocateInfo ai = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+        ai.commandPool=s_commandPool;
+        ai.level=VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+        ai.commandBufferCount=1;
+        if(!Check(vkAllocateCommandBuffers(s_ctx.device,&ai,&s_upload),"vkAllocateCommandBuffers")){
+            s_upload=VK_NULL_HANDLE;
+            return fail("Cannot allocate Slang upload commands");
         }
     }
-    current=path;
+    release();
+    try {
+        std::string error;
+        for(auto& chain:chains){
+            chain=std::make_unique<TicoShaderChain>();
+            if(!chain->Init() || !chain->LoadPreset(path,error)){
+                release();
+                return fail(error.empty()?"Cannot initialize Slang":error.c_str());
+            }
+        }
+        current=path;
+    } catch(const std::exception& e) {
+        release();
+        return fail(e.what());
+    }
     woplay_core_log(2,"Slang","Loaded Vulkan filters for both NDS screens");
     return true;
 }
 extern "C" VkImageView ds_slang_process(VkCommandBuffer cmd,unsigned frame,unsigned screen,VkImage image,
                                         unsigned sw,unsigned sh,unsigned width,unsigned height){
-    if(!initialized||screen>=2||!chains[screen]||frame>=kFramesInFlight)return VK_NULL_HANDLE;
+    if(!initialized||!cmd||!image||!sw||!sh||!width||!height||screen>=2||!chains[screen]||frame>=kFramesInFlight)return VK_NULL_HANDLE;
     slot=frame;
     if(screen==0)Collect(slot);
     auto& chain=chains[screen];
     chain->SetSourceImage(image,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,sw,sh);
-    return reinterpret_cast<VkImageView>(chain->Process(cmd,width,height,float(sw)/sh,60.0));
+    const auto id=chain->Process(cmd,width,height,float(sw)/sh,60.0);
+    return id==ImTextureID_Invalid ? VK_NULL_HANDLE : reinterpret_cast<VkImageView>(id);
 }
 }
 #endif

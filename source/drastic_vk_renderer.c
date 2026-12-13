@@ -46,6 +46,7 @@
 #define drastic_renderer_last_error drastic_vk_renderer_last_error
 #include "drastic_renderer.h"
 #include "drastic_rotation.h"
+#include "drastic_background.h"
 #include "drastic_vk_capture.h"
 #include "drastic_smaa_area_rgb_bin.h"
 #include "drastic_smaa_search_rgb_bin.h"
@@ -57,7 +58,9 @@
 #define MAX_SWAP_IMAGES 8
 #define RENDER_FRAME_SLOTS 3
 #ifdef WOPLAY_MODULE
-#define TEXTURE_COUNT 13
+#define TEXTURE_ARTWORK 13
+#define TEXTURE_COUNT 14
+static uint64_t g_artwork_generation = UINT64_MAX;
 #else
 #define TEXTURE_COUNT 12
 #endif
@@ -77,7 +80,7 @@
 #define STANDARD_DESCRIPTOR_COUNT (TEXTURE_COUNT * 2)
 #define CUSTOM_DESCRIPTOR_COUNT 4
 #ifdef WOPLAY_MODULE
-extern void ds_slang_setup(VkPhysicalDevice,VkDevice,VkQueue,unsigned);
+extern void ds_slang_setup(VkPhysicalDevice,VkDevice,VkQueue,unsigned,VkCommandPool);
 extern bool ds_slang_load(const char*,char*,size_t);
 extern VkImageView ds_slang_process(VkCommandBuffer,unsigned,unsigned,VkImage,unsigned,unsigned,unsigned,unsigned);
 extern void ds_slang_shutdown(void);
@@ -88,7 +91,7 @@ static bool slang_active;
 #endif
 #define DESCRIPTOR_SET_COUNT \
   (STANDARD_DESCRIPTOR_COUNT + CUSTOM_DESCRIPTOR_COUNT + 2 * RENDER_FRAME_SLOTS)
-#define MAX_DRAWS 8
+#define MAX_DRAWS 9 /* three screens, four cursor strokes, artwork and HUD */
 #define MAX_VERTICES (MAX_DRAWS * 6)
 
 typedef struct {
@@ -207,6 +210,7 @@ static DrawBatch g_draws[MAX_DRAWS];
 static uint32_t g_draw_count;
 static uint32_t g_vertex_count;
 static uint64_t g_overlay_generation = UINT64_MAX;
+static int g_overlay_texture = -1;
 static unsigned g_frames;
 static uint32_t g_ds_width = 256;
 static uint32_t g_ds_height = 192;
@@ -887,6 +891,9 @@ static int create_texture_resources(void) {
     for (int sampler = 0; sampler < 2; sampler++) {
       const int descriptor_index = texture * 2 + sampler;
       g_textures[texture].descriptors[sampler] = sets[descriptor_index];
+#ifdef WOPLAY_MODULE
+      if (texture == TEXTURE_ARTWORK) continue; /* allocated on first use */
+#endif
       const int textures[3] = {texture, texture, texture};
       const int samplers[3] = {sampler, sampler, sampler};
       update_descriptor(sets[descriptor_index], textures, samplers);
@@ -1890,8 +1897,41 @@ static void add_solid_rectangle(float x, float y, float width, float height,
                 DRASTIC_DFX_NEAREST, &parameters);
 }
 
+#ifdef WOPLAY_MODULE
+static bool prepare_artwork(const DrasticOverlayFrame *art) {
+  if (!art || !art->visible) return false;
+  SampledTexture *texture = &g_textures[TEXTURE_ARTWORK];
+  if (art->generation == g_artwork_generation) return texture->initialized;
+  // Do not retry a failed allocation every frame. A new image or resume retries it.
+  g_artwork_generation = art->generation;
+  texture->initialized = 0;
+  if (vkQueueWaitIdle(g_queue) != VK_SUCCESS) return false;
+  if (!texture->image) {
+    SampledTexture next = {0};
+    if (!create_sampled_texture(&next, art->width, art->height, VK_FORMAT_B8G8R8A8_UNORM,
+                                VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT)) {
+      destroy_sampled_texture(&next);
+      return false;
+    }
+    memcpy(next.descriptors, texture->descriptors, sizeof(next.descriptors));
+    *texture = next;
+    const int ids[3] = {TEXTURE_ARTWORK, TEXTURE_ARTWORK, TEXTURE_ARTWORK};
+    const int samplers[3] = {DRASTIC_DFX_LINEAR, DRASTIC_DFX_LINEAR, DRASTIC_DFX_LINEAR};
+    update_descriptor(texture->descriptors[DRASTIC_DFX_LINEAR], ids, samplers);
+  }
+  return upload_custom_texture(texture, (const uint8_t *)art->pixels, DRASTIC_OVERLAY_PIXELS * 4);
+}
+
+static void draw_artwork(void) {
+  const DrawParameters params = texture_parameters(1, 0, DRASTIC_OVERLAY_WIDTH,
+      DRASTIC_OVERLAY_HEIGHT, g_extent.width, g_extent.height);
+  add_rectangle(0, 0, g_extent.width, g_extent.height, 0, TEXTURE_ARTWORK,
+                DRASTIC_DFX_LINEAR, &params);
+}
+#endif
+
 static void build_draws(const DrasticRuntimeConfig *config,
-                         const DrasticOverlayFrame *overlay) {
+                         const DrasticOverlayFrame *overlay, bool artwork) {
   g_draw_count = 0;
   g_vertex_count = 0;
   g_custom_draw_count = 0;
@@ -1904,6 +1944,9 @@ static void build_draws(const DrasticRuntimeConfig *config,
                   DRASTIC_DFX_LINEAR, &parameters);
     return;
   }
+  if (artwork && !config->background_above) draw_artwork();
+#else
+  (void)artwork;
 #endif
   if (config->video_filter == DRASTIC_FILTER_CUSTOM && !slang_active) {
     for (int index = 0; index < config->screen_count; index++)
@@ -1932,6 +1975,9 @@ static void build_draws(const DrasticRuntimeConfig *config,
     }
   }
 
+#ifdef WOPLAY_MODULE
+  if (artwork && config->background_above) draw_artwork();
+#endif
   float cursor_x, cursor_y;
   if (config->stylus_visible &&
       drastic_config_map_stylus(config, config->stylus_x, config->stylus_y,
@@ -2192,6 +2238,34 @@ static int record_custom_final_draws(VkCommandBuffer command,const DrasticRuntim
   return 1;
 }
 
+static void record_batches(VkCommandBuffer command, uint32_t first, uint32_t last, bool slang) {
+  if (first == last) return;
+  vkCmdBindPipeline(command, VK_PIPELINE_BIND_POINT_GRAPHICS, g_pipeline);
+  const VkDeviceSize vertex_offset = g_staging_base + g_vertex_offset;
+  vkCmdBindVertexBuffers(command, 0, 1, &g_staging_buffer, &vertex_offset);
+  int bound_texture = -1;
+  int bound_sampler = -1;
+  for (uint32_t index = first; index < last; index++) {
+    const DrawBatch *draw = &g_draws[index];
+    if (draw->texture != bound_texture || draw->sampler != bound_sampler) {
+      VkDescriptorSet descriptor = g_textures[draw->texture].descriptors[draw->sampler];
+#ifdef WOPLAY_MODULE
+      if(slang&&(draw->texture==TEXTURE_TOP||draw->texture==TEXTURE_BOTTOM))
+        descriptor=slang_sets[g_frame_slot_cursor][draw->texture==TEXTURE_BOTTOM];
+#endif
+      vkCmdBindDescriptorSets(command, VK_PIPELINE_BIND_POINT_GRAPHICS,
+                              g_pipeline_layout, 0, 1, &descriptor,
+                              0, NULL);
+      bound_texture = draw->texture;
+      bound_sampler = draw->sampler;
+    }
+    vkCmdPushConstants(command, g_pipeline_layout,
+                       VK_SHADER_STAGE_FRAGMENT_BIT, 0,
+                       sizeof(draw->parameters), &draw->parameters);
+    vkCmdDraw(command, draw->vertex_count, 1, draw->first_vertex, 0);
+  }
+}
+
 static int record_commands(VkCommandBuffer command, uint32_t image_index,
                            int upload_screens,
                            int upload_overlay, int overlay_texture,
@@ -2254,35 +2328,21 @@ static int record_commands(VkCommandBuffer command, uint32_t image_index,
     .pClearValues = &clear,
   };
   vkCmdBeginRenderPass(command, &render_begin, VK_SUBPASS_CONTENTS_INLINE);
+  uint32_t first = 0;
+#ifdef WOPLAY_MODULE
+  // Legacy custom filters issue their own final draws, outside the normal batches.
+  if (!slang && config->video_filter == DRASTIC_FILTER_CUSTOM && !config->background_above &&
+      g_draw_count && g_draws[0].texture == TEXTURE_ARTWORK) {
+    record_batches(command,0,1,false);
+    first = 1;
+  }
+#endif
   if (!slang && overlay_texture != TEXTURE_MENU && config->video_filter == DRASTIC_FILTER_CUSTOM &&
       !record_custom_final_draws(command,config)) {
     vkCmdEndRenderPass(command);
     return 0;
   }
-  vkCmdBindPipeline(command, VK_PIPELINE_BIND_POINT_GRAPHICS, g_pipeline);
-  const VkDeviceSize vertex_offset = g_staging_base + g_vertex_offset;
-  vkCmdBindVertexBuffers(command, 0, 1, &g_staging_buffer, &vertex_offset);
-  int bound_texture = -1;
-  int bound_sampler = -1;
-  for (uint32_t index = 0; index < g_draw_count; index++) {
-    const DrawBatch *draw = &g_draws[index];
-    if (draw->texture != bound_texture || draw->sampler != bound_sampler) {
-      VkDescriptorSet descriptor = g_textures[draw->texture].descriptors[draw->sampler];
-#ifdef WOPLAY_MODULE
-      if(slang&&(draw->texture==TEXTURE_TOP||draw->texture==TEXTURE_BOTTOM))
-        descriptor=slang_sets[g_frame_slot_cursor][draw->texture==TEXTURE_BOTTOM];
-#endif
-      vkCmdBindDescriptorSets(command, VK_PIPELINE_BIND_POINT_GRAPHICS,
-                              g_pipeline_layout, 0, 1, &descriptor,
-                              0, NULL);
-      bound_texture = draw->texture;
-      bound_sampler = draw->sampler;
-    }
-    vkCmdPushConstants(command, g_pipeline_layout,
-                       VK_SHADER_STAGE_FRAGMENT_BIT, 0,
-                       sizeof(draw->parameters), &draw->parameters);
-    vkCmdDraw(command, draw->vertex_count, 1, draw->first_vertex, 0);
-  }
+  record_batches(command,first,g_draw_count,slang);
   vkCmdEndRenderPass(command);
   return vk_ok(vkEndCommandBuffer(command));
 }
@@ -2338,6 +2398,11 @@ bool drastic_renderer_init(const DrasticRuntimeConfig *config) {
     lsfg_launch_enabled = 0;
   g_lsfg_pipeline_prepared = lsfg_launch_enabled;
   g_frame_slot_count = lsfg_launch_enabled ? RENDER_FRAME_SLOTS : 1;
+  g_overlay_texture = -1;
+  g_overlay_generation = UINT64_MAX;
+#ifdef WOPLAY_MODULE
+  g_artwork_generation = UINT64_MAX;
+#endif
   g_frame_slot_cursor = 0;
   memset(g_frame_slots, 0, sizeof(g_frame_slots));
   /* LSFG owns presentation pacing and needs its larger swapchain. Keep the
@@ -2414,7 +2479,7 @@ bool drastic_renderer_init(const DrasticRuntimeConfig *config) {
     return false;
   }
 #ifdef WOPLAY_MODULE
-  ds_slang_setup(g_physical,g_device,g_queue,g_queue_family);
+  ds_slang_setup(g_physical,g_device,g_queue,g_queue_family,g_command_pool);
 #endif
   if (config && config->video_filter == DRASTIC_FILTER_CUSTOM &&
       !drastic_renderer_set_custom_shader(config->custom_shader, NULL, 0)) {
@@ -2549,10 +2614,19 @@ void drastic_renderer_present(const DrasticRuntimeConfig *config,
   }
   if (upload_screens) g_filter_valid[0] = g_filter_valid[1] = 0;
 
+  bool artwork = false;
+#ifdef WOPLAY_MODULE
+  const DrasticOverlayFrame *art = overlay && overlay->menu_rgba ? NULL :
+      drastic_background_artwork(config);
+  if (art) artwork = prepare_artwork(art);
+  // Even a standalone HUD needs the same generation sequence as a composed one.
+  overlay = drastic_background_compose(art ? NULL : config, panel_width, panel_height, overlay);
+#endif
   const int overlay_texture = overlay_texture_index(overlay);
   const void *overlay_pixels = !overlay || !overlay->visible ? NULL :
       overlay->menu_rgba ? (const void *)overlay->menu_rgba : overlay->pixels;
-  const int upload_overlay = overlay_pixels && overlay->generation != g_overlay_generation &&
+  const int upload_overlay = overlay_pixels &&
+      (overlay_texture != g_overlay_texture || overlay->generation != g_overlay_generation) &&
       overlay->width == (int)g_textures[overlay_texture].width &&
       overlay->height == (int)g_textures[overlay_texture].height;
 
@@ -2588,7 +2662,7 @@ void drastic_renderer_present(const DrasticRuntimeConfig *config,
                g_texture_offsets[overlay_texture],
            overlay_pixels, bytes);
   }
-  build_draws(config, overlay);
+  build_draws(config, overlay, artwork);
   if (!g_staging_coherent) {
     const VkMappedMemoryRange range = {
       .sType = VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE,
@@ -2626,7 +2700,10 @@ void drastic_renderer_present(const DrasticRuntimeConfig *config,
   }
   frame->pending = 1;
   g_frame_slot_cursor = (slot_index + 1) % g_frame_slot_count;
-  if (upload_overlay) g_overlay_generation = overlay->generation;
+  if (upload_overlay) {
+    g_overlay_generation = overlay->generation;
+    g_overlay_texture = overlay_texture;
+  }
   const VkPresentInfoKHR present = {
     .sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,
     .waitSemaphoreCount = 1,
@@ -2670,6 +2747,9 @@ void drastic_renderer_resume(void) {
    * cached post-FX and overlay content to be refreshed on the first frame. */
   g_filter_valid[0] = g_filter_valid[1] = 0;
   g_overlay_generation = UINT64_MAX;
+#ifdef WOPLAY_MODULE
+  g_artwork_generation = UINT64_MAX;
+#endif
 }
 
 void drastic_renderer_shutdown(void) {

@@ -80,7 +80,10 @@ void drastic_renderer_present(const DrasticRuntimeConfig *config,
                               void *env, void *clazz,
                               const DrasticOverlayFrame *overlay,
                               bool consume_core_frame) {
-  overlay = drastic_background_compose(config, panel_width, panel_height, overlay);
+#ifdef WOPLAY_MODULE
+  if (!drastic_renderer_is_vulkan())
+#endif
+    overlay = drastic_background_compose(config, panel_width, panel_height, overlay);
   if (drastic_renderer_is_deko3d())
     drastic_deko_renderer_present(config, core_render, env, clazz, overlay,
                                   consume_core_frame);

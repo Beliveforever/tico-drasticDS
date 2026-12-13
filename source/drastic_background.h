@@ -31,6 +31,8 @@ bool drastic_background_set_image(const DrasticRuntimeConfig *config,
 bool drastic_background_select(DrasticRuntimeConfig *config, const char *path, const char *cache_directory,
                                 char *error, size_t error_size);
 void drastic_background_shutdown(void);
+/* Vulkan can draw artwork separately from the HUD, including under translucent screens. */
+const DrasticOverlayFrame *drastic_background_artwork(const DrasticRuntimeConfig *config);
 /* Reuses the existing GPU overlay. Rebuilds only when layout or UI changes. */
 const DrasticOverlayFrame *drastic_background_compose(
     const DrasticRuntimeConfig *config, int panel_width, int panel_height,

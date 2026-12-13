@@ -1097,6 +1097,17 @@
               "overlay_control": true
             },
             {
+              "key": "overlayLayer",
+              "label": "遮罩层级",
+              "type": "enum",
+              "default": "below",
+              "choices": [
+                {"value": "above", "label": "游戏画面上层"},
+                {"value": "below", "label": "游戏画面下层"}
+              ],
+              "overlay_control": true
+            },
+            {
               "key": "Wrapper/BackgroundFit",
               "label": "遮罩缩放方式",
               "default": "contain",
