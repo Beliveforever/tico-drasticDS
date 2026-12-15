@@ -11,6 +11,9 @@
 
 #include "config.h"
 #include "exit_trace.h"
+#ifdef WOPLAY_MODULE
+#include "native_game.h"
+#endif
 #include "saltynx.h"
 #include "dfx_fxaa_frag_bin.h"
 #include "dfx_fxaa_hq_frag_bin.h"
@@ -30,6 +33,8 @@
 #include "dfx_smaa_weight_vert_bin.h"
 #include "drastic_dfx.h"
 #include "drastic_custom_shader.h"
+#include "drastic_gpu3d_vk.h"
+#include "drastic_native_frame.h"
 
 #define drastic_renderer_init drastic_vk_renderer_init
 #define drastic_renderer_present drastic_vk_renderer_present
@@ -58,12 +63,12 @@
 #define MAX_SWAP_IMAGES 8
 #define RENDER_FRAME_SLOTS 3
 #ifdef WOPLAY_MODULE
-#define TEXTURE_ARTWORK 13
-#define TEXTURE_COUNT 14
+#define TEXTURE_ARTWORK 21
+#define TEXTURE_COUNT 22
 static uint64_t g_artwork_generation = UINT64_MAX;
 static bool g_artwork_fallback;
 #else
-#define TEXTURE_COUNT 12
+#define TEXTURE_COUNT 20
 #endif
 #define TEXTURE_TOP 0
 #define TEXTURE_BOTTOM 1
@@ -77,9 +82,14 @@ static bool g_artwork_fallback;
 #define TEXTURE_BOTTOM_A 9
 #define TEXTURE_BOTTOM_B 10
 #define TEXTURE_BOTTOM_2X 11
-#define TEXTURE_MENU 12
+/* The same for screens that the GPU's 3D finished, whose own images are its. */
+#define TEXTURE_HIRES_TOP 12
+#define TEXTURE_HIRES_TOP_A 14
+#define TEXTURE_HIRES_BOTTOM_A 17
+#define TEXTURE_HIRES_END 20
+#define TEXTURE_MENU TEXTURE_HIRES_END
 #define STANDARD_DESCRIPTOR_COUNT (TEXTURE_COUNT * 2)
-#define CUSTOM_DESCRIPTOR_COUNT 4
+#define CUSTOM_DESCRIPTOR_COUNT 8
 #define DESCRIPTOR_SET_COUNT \
   (STANDARD_DESCRIPTOR_COUNT + CUSTOM_DESCRIPTOR_COUNT)
 #define MAX_DRAWS 9 /* three screens, four cursor strokes, artwork and HUD */
@@ -134,13 +144,15 @@ typedef struct {
 
 typedef struct {
   DrasticCustomShader shader;
-  SampledTexture textures[2][DRASTIC_CUSTOM_SHADER_MAX_TEXTURES];
+  /* per size (the core's, the GPU's 3D) and screen */
+  SampledTexture textures[2][2][DRASTIC_CUSTOM_SHADER_MAX_TEXTURES];
   VkSampler samplers[DRASTIC_CUSTOM_SHADER_MAX_TEXTURES];
   VkDescriptorSetLayout descriptor_layout;
   VkDescriptorPool descriptor_pool;
   VkPipelineLayout pipeline_layout;
   VkPipeline pipelines[DRASTIC_CUSTOM_SHADER_MAX_PASSES];
-  VkDescriptorSet descriptors[2][DRASTIC_CUSTOM_SHADER_MAX_PASSES];
+  VkDescriptorSet descriptors[2][2][DRASTIC_CUSTOM_SHADER_MAX_PASSES];
+  int hires_ready[2];
   int valid;
 } VkCustomState;
 
@@ -207,7 +219,11 @@ static uint32_t g_ds_width = 256;
 static uint32_t g_ds_height = 192;
 static uint32_t *g_core_pixels;
 static VkPipeline g_filter_pipelines[DRASTIC_DFX_SHADER_COUNT];
-static VkDescriptorSet g_filter_descriptors[2][2];
+static VkDescriptorSet g_filter_descriptors[2][2][2];
+static int g_gpu3d_supported, g_gpu3d_ready;
+static int g_hires[2]; /* the GPU's 3D finished this screen */
+static unsigned g_gpu3d_scale;
+static uint32_t g_gpu3d_serial;
 static DrasticVideoFilter g_filtered_filter = DRASTIC_FILTER_COUNT;
 static int g_filter_valid[2];
 static VkCustomState g_custom;
@@ -238,10 +254,6 @@ static int lsfg_requested(void) {
   return __atomic_load_n(&g_lsfg_enabled_requested, __ATOMIC_ACQUIRE);
 }
 
-static const char *lsfg_dll_path(void) {
-  return DATA_ROOT "/lsfg/Lossless.dll";
-}
-
 static int file_readable(const char *path) {
   if (!path || !path[0]) return 0;
   FILE *file = fopen(path, "rb");
@@ -250,18 +262,21 @@ static int file_readable(const char *path) {
   return 1;
 }
 
-static int texture_for_role(int screen, DrasticDfxTextureRole role) {
+static int texture_of_size(int hires, int screen, DrasticDfxTextureRole role) {
+  const int work = hires ? (screen ? TEXTURE_HIRES_BOTTOM_A : TEXTURE_HIRES_TOP_A)
+                         : (screen ? TEXTURE_BOTTOM_A : TEXTURE_TOP_A);
   switch (role) {
-    case DRASTIC_DFX_WORK_A:
-      return screen ? TEXTURE_BOTTOM_A : TEXTURE_TOP_A;
-    case DRASTIC_DFX_WORK_B:
-      return screen ? TEXTURE_BOTTOM_B : TEXTURE_TOP_B;
-    case DRASTIC_DFX_WORK_2X:
-      return screen ? TEXTURE_BOTTOM_2X : TEXTURE_TOP_2X;
+    case DRASTIC_DFX_WORK_A: return work;
+    case DRASTIC_DFX_WORK_B: return work + 1;
+    case DRASTIC_DFX_WORK_2X: return work + 2;
     case DRASTIC_DFX_AREA: return TEXTURE_AREA;
     case DRASTIC_DFX_SEARCH: return TEXTURE_SEARCH;
-    default: return screen ? TEXTURE_BOTTOM : TEXTURE_TOP;
+    default: return (hires ? TEXTURE_HIRES_TOP : TEXTURE_TOP) + screen;
   }
+}
+
+static int texture_for_role(int screen, DrasticDfxTextureRole role) {
+  return texture_of_size(g_hires[screen], screen, role);
 }
 
 static int final_effect(const DrasticDfxChain *chain) {
@@ -389,8 +404,21 @@ static int create_device(void) {
     .pQueuePriorities = &priority,
   };
 
-  const char *extensions[2] = {VK_KHR_SWAPCHAIN_EXTENSION_NAME};
+  const char *extensions[3] = {VK_KHR_SWAPCHAIN_EXTENSION_NAME};
   uint32_t extension_count = 1;
+  VkPhysicalDeviceExtendedDynamicStateFeaturesEXT dynamic_state = {
+    .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_FEATURES_EXT,
+  };
+  VkPhysicalDeviceFeatures2 supported = {
+    .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,
+    .pNext = &dynamic_state,
+  };
+  if (has_device_extension(VK_EXT_EXTENDED_DYNAMIC_STATE_EXTENSION_NAME))
+    vkGetPhysicalDeviceFeatures2(g_physical, &supported);
+  g_gpu3d_supported = dynamic_state.extendedDynamicState && supported.features.independentBlend;
+  const VkPhysicalDeviceFeatures features = {.independentBlend = (VkBool32)g_gpu3d_supported};
+  if (g_gpu3d_supported)
+    extensions[extension_count++] = VK_EXT_EXTENDED_DYNAMIC_STATE_EXTENSION_NAME;
   VkPhysicalDeviceTimelineSemaphoreFeatures timeline_feature = {
     .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TIMELINE_SEMAPHORE_FEATURES,
     .timelineSemaphore = VK_TRUE,
@@ -403,13 +431,15 @@ static int create_device(void) {
     extensions[extension_count++] =
         VK_KHR_TIMELINE_SEMAPHORE_EXTENSION_NAME;
   }
+  dynamic_state.pNext = g_lsfg_pipeline_prepared ? &timeline_feature : NULL;
   const VkDeviceCreateInfo create_info = {
     .sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
-    .pNext = g_lsfg_pipeline_prepared ? &timeline_feature : NULL,
+    .pNext = g_gpu3d_supported ? &dynamic_state : dynamic_state.pNext,
     .queueCreateInfoCount = 1,
     .pQueueCreateInfos = &queue_info,
     .enabledExtensionCount = extension_count,
     .ppEnabledExtensionNames = extensions,
+    .pEnabledFeatures = &features,
   };
   if (!vk_ok(vkCreateDevice(g_physical, &create_info, NULL, &g_device)))
     return 0;
@@ -744,6 +774,45 @@ static void update_descriptor(VkDescriptorSet set, const int textures[3],
   vkUpdateDescriptorSets(g_device, 3, writes, 0, NULL);
 }
 
+static int create_filter_framebuffer(SampledTexture *texture) {
+  const VkFramebufferCreateInfo framebuffer_info = {
+    .sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO,
+    .renderPass = g_filter_render_pass,
+    .attachmentCount = 1,
+    .pAttachments = &texture->view,
+    .width = texture->width,
+    .height = texture->height,
+    .layers = 1,
+  };
+  return vk_ok(vkCreateFramebuffer(g_device, &framebuffer_info, NULL,
+                                    &texture->framebuffer));
+}
+
+static void update_texture_descriptors(int texture) {
+  for (int sampler = 0; sampler < 2; sampler++) {
+    const int textures[3] = {texture, texture, texture};
+    const int samplers[3] = {sampler, sampler, sampler};
+    update_descriptor(g_textures[texture].descriptors[sampler], textures, samplers);
+  }
+}
+
+static void update_filter_descriptors(int hires, int screen) {
+  const int source = texture_of_size(hires, screen, DRASTIC_DFX_SOURCE);
+  const int weight_textures[3] = {
+    texture_of_size(hires, screen, DRASTIC_DFX_WORK_A), TEXTURE_AREA, TEXTURE_SEARCH
+  };
+  const int linear_samplers[3] = {
+    DRASTIC_DFX_LINEAR, DRASTIC_DFX_LINEAR, DRASTIC_DFX_LINEAR
+  };
+  update_descriptor(g_filter_descriptors[hires][screen][0], weight_textures,
+                    linear_samplers);
+  const int blend_textures[3] = {
+    source, texture_of_size(hires, screen, DRASTIC_DFX_WORK_B), source
+  };
+  update_descriptor(g_filter_descriptors[hires][screen][1], blend_textures,
+                    linear_samplers);
+}
+
 static int create_texture_resources(void) {
   VkFormatProperties bgra_properties;
   VkFormatProperties rgba_properties;
@@ -804,21 +873,8 @@ static int create_texture_resources(void) {
                               VK_FORMAT_R8G8B8A8_UNORM, uploaded))
     return 0;
 #endif
-  for (int index = TEXTURE_TOP_A; index <= TEXTURE_BOTTOM_2X; index++) {
-    const VkImageView view = g_textures[index].view;
-    const VkFramebufferCreateInfo framebuffer_info = {
-      .sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO,
-      .renderPass = g_filter_render_pass,
-      .attachmentCount = 1,
-      .pAttachments = &view,
-      .width = g_textures[index].width,
-      .height = g_textures[index].height,
-      .layers = 1,
-    };
-    if (!vk_ok(vkCreateFramebuffer(g_device, &framebuffer_info, NULL,
-                                    &g_textures[index].framebuffer)))
-      return 0;
-  }
+  for (int index = TEXTURE_TOP_A; index < TEXTURE_HIRES_TOP; index++)
+    if (!create_filter_framebuffer(&g_textures[index])) return 0;
 
   for (int sampler = 0; sampler < 2; sampler++) {
     const VkFilter filter = sampler == DRASTIC_DFX_LINEAR
@@ -879,36 +935,17 @@ static int create_texture_resources(void) {
     return 0;
 
   for (int texture = 0; texture < TEXTURE_COUNT; texture++) {
-    for (int sampler = 0; sampler < 2; sampler++) {
-      const int descriptor_index = texture * 2 + sampler;
-      g_textures[texture].descriptors[sampler] = sets[descriptor_index];
-#ifdef WOPLAY_MODULE
-      if (texture == TEXTURE_ARTWORK) continue; /* allocated on first use */
-#endif
-      const int textures[3] = {texture, texture, texture};
-      const int samplers[3] = {sampler, sampler, sampler};
-      update_descriptor(sets[descriptor_index], textures, samplers);
-    }
+    for (int sampler = 0; sampler < 2; sampler++)
+      g_textures[texture].descriptors[sampler] = sets[texture * 2 + sampler];
+    if (texture < TEXTURE_HIRES_TOP || texture == TEXTURE_MENU) update_texture_descriptors(texture);
   }
   int next_set = STANDARD_DESCRIPTOR_COUNT;
-  for (int screen = 0; screen < 2; screen++) {
-    const int source = screen ? TEXTURE_BOTTOM : TEXTURE_TOP;
-    const int work_a = screen ? TEXTURE_BOTTOM_A : TEXTURE_TOP_A;
-    const int work_b = screen ? TEXTURE_BOTTOM_B : TEXTURE_TOP_B;
-    g_filter_descriptors[screen][0] = sets[next_set++];
-    const int weight_textures[3] = {
-      work_a, TEXTURE_AREA, TEXTURE_SEARCH
-    };
-    const int linear_samplers[3] = {
-      DRASTIC_DFX_LINEAR, DRASTIC_DFX_LINEAR, DRASTIC_DFX_LINEAR
-    };
-    update_descriptor(g_filter_descriptors[screen][0], weight_textures,
-                      linear_samplers);
-    g_filter_descriptors[screen][1] = sets[next_set++];
-    const int blend_textures[3] = {source, work_b, source};
-    update_descriptor(g_filter_descriptors[screen][1], blend_textures,
-                      linear_samplers);
-  }
+  for (int hires = 0; hires < 2; hires++)
+    for (int screen = 0; screen < 2; screen++) {
+      g_filter_descriptors[hires][screen][0] = sets[next_set++];
+      g_filter_descriptors[hires][screen][1] = sets[next_set++];
+      if (!hires) update_filter_descriptors(hires, screen);
+    }
   return 1;
 }
 
@@ -1279,15 +1316,15 @@ static int create_filter_pipelines(void) {
 #undef CREATE_DFX_PIPELINE
 
 static SampledTexture *custom_sampled_texture(VkCustomState *state,
-                                              int screen,
+                                              int hires, int screen,
                                               int texture_index) {
   const DrasticCustomTexture *texture =
       &state->shader.textures[texture_index];
   if (texture->kind == DRASTIC_CUSTOM_TEXTURE_FRAMEBUFFER)
-    return &g_textures[screen ? TEXTURE_BOTTOM : TEXTURE_TOP];
+    return &g_textures[texture_of_size(hires, screen, DRASTIC_DFX_SOURCE)];
   if (texture->kind == DRASTIC_CUSTOM_TEXTURE_RAW)
-    return &state->textures[0][texture_index];
-  return &state->textures[screen][texture_index];
+    return &state->textures[0][0][texture_index];
+  return &state->textures[hires][screen][texture_index];
 }
 
 static void destroy_sampled_texture(SampledTexture *texture) {
@@ -1316,8 +1353,10 @@ static void destroy_custom_state(VkCustomState *state) {
       if (state->samplers[index])
         vkDestroySampler(g_device, state->samplers[index], NULL);
     for (int screen = 0; screen < 2; screen++)
-      for (int index = 0; index < DRASTIC_CUSTOM_SHADER_MAX_TEXTURES; index++)
-        destroy_sampled_texture(&state->textures[screen][index]);
+      for (int index = 0; index < DRASTIC_CUSTOM_SHADER_MAX_TEXTURES; index++) {
+        destroy_sampled_texture(&state->textures[0][screen][index]);
+        destroy_sampled_texture(&state->textures[1][screen][index]);
+      }
   }
   drastic_custom_shader_destroy(&state->shader);
   memset(state, 0, sizeof(*state));
@@ -1558,6 +1597,36 @@ static int create_custom_pipeline(VkCustomState *state, int pass_index) {
   return vk_ok(result);
 }
 
+static void write_custom_descriptors(VkCustomState *state, int hires, int screen) {
+  for (int pass_index = 0; pass_index < state->shader.pass_count; pass_index++) {
+    const DrasticCustomPass *pass = &state->shader.passes[pass_index];
+    VkDescriptorImageInfo images[DRASTIC_CUSTOM_SHADER_MAX_SAMPLERS];
+    VkWriteDescriptorSet writes[DRASTIC_CUSTOM_SHADER_MAX_SAMPLERS];
+    for (int binding = 0; binding < DRASTIC_CUSTOM_SHADER_MAX_SAMPLERS;
+         binding++) {
+      const int sampler_index = binding < pass->sampler_count ? binding : 0;
+      const int texture_index = pass->sampler_textures[sampler_index];
+      SampledTexture *texture = custom_sampled_texture(
+          state, hires, screen, texture_index);
+      images[binding] = (VkDescriptorImageInfo){
+        .sampler = state->samplers[texture_index],
+        .imageView = texture->view,
+        .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+      };
+      writes[binding] = (VkWriteDescriptorSet){
+        .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+        .dstSet = state->descriptors[hires][screen][pass_index],
+        .dstBinding = (uint32_t)binding,
+        .descriptorCount = 1,
+        .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+        .pImageInfo = &images[binding],
+      };
+    }
+    vkUpdateDescriptorSets(g_device, DRASTIC_CUSTOM_SHADER_MAX_SAMPLERS,
+                           writes, 0, NULL);
+  }
+}
+
 static int create_custom_descriptors(VkCustomState *state) {
   VkDescriptorSetLayoutBinding bindings[DRASTIC_CUSTOM_SHADER_MAX_SAMPLERS];
   for (int binding = 0; binding < DRASTIC_CUSTOM_SHADER_MAX_SAMPLERS;
@@ -1576,7 +1645,7 @@ static int create_custom_descriptors(VkCustomState *state) {
   };
   if (!vk_ok(vkCreateDescriptorSetLayout(
           g_device, &layout_info, NULL, &state->descriptor_layout))) return 0;
-  const uint32_t set_count = (uint32_t)state->shader.pass_count * 2;
+  const uint32_t set_count = (uint32_t)state->shader.pass_count * 4;
   const VkDescriptorPoolSize pool_size = {
     .type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
     .descriptorCount = set_count * DRASTIC_CUSTOM_SHADER_MAX_SAMPLERS,
@@ -1589,8 +1658,8 @@ static int create_custom_descriptors(VkCustomState *state) {
   };
   if (!vk_ok(vkCreateDescriptorPool(
           g_device, &pool_info, NULL, &state->descriptor_pool))) return 0;
-  VkDescriptorSetLayout layouts[DRASTIC_CUSTOM_SHADER_MAX_PASSES * 2];
-  VkDescriptorSet sets[DRASTIC_CUSTOM_SHADER_MAX_PASSES * 2];
+  VkDescriptorSetLayout layouts[DRASTIC_CUSTOM_SHADER_MAX_PASSES * 4];
+  VkDescriptorSet sets[DRASTIC_CUSTOM_SHADER_MAX_PASSES * 4];
   for (uint32_t index = 0; index < set_count; index++)
     layouts[index] = state->descriptor_layout;
   const VkDescriptorSetAllocateInfo allocation = {
@@ -1600,39 +1669,13 @@ static int create_custom_descriptors(VkCustomState *state) {
     .pSetLayouts = layouts,
   };
   if (!vk_ok(vkAllocateDescriptorSets(g_device, &allocation, sets))) return 0;
-  for (int screen = 0; screen < 2; screen++) {
-    for (int pass_index = 0; pass_index < state->shader.pass_count;
-         pass_index++) {
-      const DrasticCustomPass *pass = &state->shader.passes[pass_index];
-      const VkDescriptorSet set = sets[screen * state->shader.pass_count +
-                                       pass_index];
-      state->descriptors[screen][pass_index] = set;
-      VkDescriptorImageInfo images[DRASTIC_CUSTOM_SHADER_MAX_SAMPLERS];
-      VkWriteDescriptorSet writes[DRASTIC_CUSTOM_SHADER_MAX_SAMPLERS];
-      for (int binding = 0; binding < DRASTIC_CUSTOM_SHADER_MAX_SAMPLERS;
-           binding++) {
-        const int sampler_index = binding < pass->sampler_count ? binding : 0;
-        const int texture_index = pass->sampler_textures[sampler_index];
-        SampledTexture *texture = custom_sampled_texture(
-            state, screen, texture_index);
-        images[binding] = (VkDescriptorImageInfo){
-          .sampler = state->samplers[texture_index],
-          .imageView = texture->view,
-          .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-        };
-        writes[binding] = (VkWriteDescriptorSet){
-          .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
-          .dstSet = set,
-          .dstBinding = (uint32_t)binding,
-          .descriptorCount = 1,
-          .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-          .pImageInfo = &images[binding],
-        };
-      }
-      vkUpdateDescriptorSets(g_device, DRASTIC_CUSTOM_SHADER_MAX_SAMPLERS,
-                             writes, 0, NULL);
+  uint32_t next_set = 0;
+  for (int hires = 0; hires < 2; hires++)
+    for (int screen = 0; screen < 2; screen++) {
+      for (int pass = 0; pass < state->shader.pass_count; pass++)
+        state->descriptors[hires][screen][pass] = sets[next_set++];
+      if (!hires) write_custom_descriptors(state, hires, screen);
     }
-  }
   const VkPushConstantRange push_range = {
     .stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
     .offset = 0, .size = sizeof(DfxParameters),
@@ -1648,9 +1691,31 @@ static int create_custom_descriptors(VkCustomState *state) {
                                        &state->pipeline_layout));
 }
 
+/* The targets of a screen that are multiples of its size. */
+static int create_custom_targets(VkCustomState *state, int hires, int screen) {
+  const uint32_t source_width = hires ? GPU3D_WIDTH * g_gpu3d_scale : g_ds_width;
+  const uint32_t source_height = hires ? GPU3D_LINES * g_gpu3d_scale : g_ds_height;
+  for (int index = 0; index < state->shader.texture_count; index++) {
+    const DrasticCustomTexture *spec = &state->shader.textures[index];
+    if (spec->kind != DRASTIC_CUSTOM_TEXTURE_TARGET || !spec->output_scale) continue;
+    const uint32_t width = source_width * (uint32_t)spec->output_scale;
+    const uint32_t height = source_height * (uint32_t)spec->output_scale;
+    if (width > 16384) {
+      set_renderer_error("%s texture %d exceeds the GPU size limit",
+                         state->shader.relative_path, index);
+      return 0;
+    }
+    SampledTexture *texture = &state->textures[hires][screen][index];
+    if (!create_sampled_texture(texture, width, height, VK_FORMAT_B8G8R8A8_UNORM,
+                                VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT) ||
+        !create_filter_framebuffer(texture)) return 0;
+  }
+  return 1;
+}
+
 static int build_custom_state(VkCustomState *state) {
-  const VkImageUsageFlags filtered =
-      VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+  if (!create_custom_targets(state, 0, 0) || !create_custom_targets(state, 0, 1))
+    return 0;
   const VkImageUsageFlags uploaded =
       VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
   for (int index = 0; index < state->shader.texture_count; index++) {
@@ -1672,7 +1737,7 @@ static int build_custom_state(VkCustomState *state) {
       return 0;
     }
     if (spec->kind == DRASTIC_CUSTOM_TEXTURE_RAW) {
-      SampledTexture *texture = &state->textures[0][index];
+      SampledTexture *texture = &state->textures[0][0][index];
       if (!create_sampled_texture(texture, (uint32_t)spec->width,
                                   (uint32_t)spec->height,
                                   VK_FORMAT_R8G8B8A8_UNORM, uploaded))
@@ -1685,31 +1750,6 @@ static int build_custom_state(VkCustomState *state) {
         set_renderer_error("%s texture %d upload failed",
                            state->shader.relative_path, index);
         return 0;
-      }
-    } else if (spec->kind == DRASTIC_CUSTOM_TEXTURE_TARGET &&
-               spec->output_scale) {
-      const uint32_t width = g_ds_width * (uint32_t)spec->output_scale;
-      const uint32_t height = g_ds_height * (uint32_t)spec->output_scale;
-      if (width > 4096 || height > 4096) {
-        set_renderer_error("%s texture %d exceeds the GPU size limit",
-                           state->shader.relative_path, index);
-        return 0;
-      }
-      for (int screen = 0; screen < 2; screen++) {
-        SampledTexture *texture = &state->textures[screen][index];
-        if (!create_sampled_texture(texture, width, height,
-                                    VK_FORMAT_B8G8R8A8_UNORM, filtered))
-          return 0;
-        const VkImageView view = texture->view;
-        const VkFramebufferCreateInfo framebuffer_info = {
-          .sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO,
-          .renderPass = g_filter_render_pass,
-          .attachmentCount = 1,
-          .pAttachments = &view,
-          .width = width, .height = height, .layers = 1,
-        };
-        if (!vk_ok(vkCreateFramebuffer(g_device, &framebuffer_info, NULL,
-                                        &texture->framebuffer))) return 0;
       }
     }
   }
@@ -2026,6 +2066,133 @@ static void record_image_upload(VkCommandBuffer command,
   texture->initialized = 1;
 }
 
+/* What the filters need for a screen that the GPU's 3D finished. */
+static void prepare_hires_screen(int screen, VkImageView view) {
+  const int source = texture_of_size(1, screen, DRASTIC_DFX_SOURCE);
+  if (g_textures[source].view == view) return;
+  g_textures[source].view = view;
+  g_textures[source].width = GPU3D_WIDTH * g_gpu3d_scale;
+  g_textures[source].height = GPU3D_LINES * g_gpu3d_scale;
+  g_textures[source].initialized = 1;
+  update_texture_descriptors(source);
+}
+
+// At 6x a single 2x filter target costs 27 MiB. Only allocate the passes in use.
+static int prepare_hires_filter(int screen, DrasticVideoFilter filter) {
+  const DrasticDfxChain *chain = drastic_dfx_chain(filter);
+  for (int pass = 0; pass < chain->pass_count; ++pass) {
+    const DrasticDfxTextureRole role = chain->passes[pass].output;
+    const int index = texture_of_size(1, screen, role);
+    SampledTexture *target = &g_textures[index];
+    if (target->framebuffer) continue;
+    SampledTexture next = {0};
+    const uint32_t scale = g_gpu3d_scale * (role == DRASTIC_DFX_WORK_2X ? 2 : 1);
+    if (!create_sampled_texture(&next, GPU3D_WIDTH * scale, GPU3D_LINES * scale,
+                                VK_FORMAT_B8G8R8A8_UNORM,
+                                VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT) ||
+        !create_filter_framebuffer(&next)) {
+      destroy_sampled_texture(&next);
+      return 0;
+    }
+    memcpy(next.descriptors, target->descriptors, sizeof(next.descriptors));
+    *target = next;
+    update_texture_descriptors(index);
+    const int work = texture_of_size(1, screen, DRASTIC_DFX_WORK_A);
+    if (index == work + 1) update_filter_descriptors(1, screen);
+  }
+  return 1;
+}
+
+static int prepare_hires_custom(int screen) {
+  if (!g_custom.valid || g_custom.hires_ready[screen]) return 1;
+  if (!create_custom_targets(&g_custom, 1, screen)) {
+    for (int i = 0; i < DRASTIC_CUSTOM_SHADER_MAX_TEXTURES; ++i)
+      destroy_sampled_texture(&g_custom.textures[1][screen][i]);
+    return 0;
+  }
+  write_custom_descriptors(&g_custom, 1, screen);
+  g_custom.hires_ready[screen] = 1;
+  return 1;
+}
+
+/* While the device is idle. */
+static void destroy_hires(void) {
+  for (int screen = 0; screen < 2; screen++) {
+    g_hires[screen] = 0;
+    g_textures[TEXTURE_HIRES_TOP + screen].view = VK_NULL_HANDLE;
+    for (int index = 0; index < DRASTIC_CUSTOM_SHADER_MAX_TEXTURES; index++)
+      destroy_sampled_texture(&g_custom.textures[1][screen][index]);
+    g_custom.hires_ready[screen] = 0;
+  }
+  for (int index = TEXTURE_HIRES_TOP_A; index < TEXTURE_HIRES_END; index++) {
+    VkDescriptorSet descriptors[2];
+    memcpy(descriptors, g_textures[index].descriptors, sizeof(descriptors));
+    destroy_sampled_texture(&g_textures[index]);
+    memcpy(g_textures[index].descriptors, descriptors, sizeof(descriptors));
+  }
+}
+
+static void fallback_gpu3d(const char *reason) {
+#ifdef WOPLAY_MODULE
+  woplay_core_log(3, "gpu3d", reason);
+#else
+  printf("Vulkan: %s\n", reason);
+#endif
+  drastic_gpu3d_set_scale(0);
+  g_hires[0] = g_hires[1] = 0;
+}
+
+/* Puts the 3D into the pictures whose upload was just recorded. */
+static void record_gpu3d(VkCommandBuffer command, uint32_t slot,
+                         const DrasticNativeFrame *core) {
+  const int shown[2] = {g_hires[0], g_hires[1]};
+  g_hires[0] = g_hires[1] = 0;
+  const unsigned scale = drastic_gpu3d_scale();
+  if (scale <= 1) return;
+  if (!g_gpu3d_ready) {
+    g_gpu3d_ready = g_gpu3d_supported &&
+        drastic_gpu3d_vk_init(g_physical, g_device, g_frame_slot_count);
+    if (!g_gpu3d_ready) {
+      fallback_gpu3d("Vulkan GPU 3D initialization failed, restoring native 3D");
+    }
+    return; /* the next frames are made for it */
+  }
+  const Gpu3dFrame *frame = drastic_gpu3d_completed(core->bank);
+  if (!frame) return;
+  if (frame->serial == g_gpu3d_serial && g_gpu3d_scale == scale) {
+    memcpy(g_hires, shown, sizeof(g_hires));
+    return;
+  }
+  if (g_gpu3d_scale != scale) {
+    if (vkDeviceWaitIdle(g_device) != VK_SUCCESS) {
+      fallback_gpu3d("Vulkan wait failed during GPU 3D resize");
+      return;
+    }
+    destroy_hires();
+    g_gpu3d_scale = scale;
+  }
+  g_gpu3d_serial = frame->serial;
+  const VkImageView base[2] = {g_textures[TEXTURE_TOP].view, g_textures[TEXTURE_BOTTOM].view};
+  VkImageView screens[2];
+  if (!drastic_gpu3d_vk_draw(command, slot, frame, base, scale, screens)) {
+    fallback_gpu3d("Vulkan GPU 3D draw failed, restoring native 3D");
+    return;
+  }
+  for (int screen = 0; screen < 2; screen++) {
+    if (!screens[screen]) continue;
+#ifdef WOPLAY_MODULE
+    if (!g_textures[TEXTURE_HIRES_TOP + screen].view) {
+      char message[96];
+      snprintf(message, sizeof(message), "Vulkan screen %d: %ux (%ux%u)", screen,
+               scale, GPU3D_WIDTH * scale, GPU3D_LINES * scale);
+      woplay_core_log(2, "gpu3d", message);
+    }
+#endif
+    prepare_hires_screen(screen, screens[screen]);
+    g_hires[screen] = 1;
+  }
+}
+
 static int record_custom_filter_chains(
     VkCommandBuffer command, const DrasticRuntimeConfig *config) {
   if (!g_custom.valid) return 0;
@@ -2043,9 +2210,9 @@ static int record_custom_filter_chains(
          pass_index + 1 < g_custom.shader.pass_count; pass_index++) {
       const DrasticCustomPass *pass = &g_custom.shader.passes[pass_index];
       SampledTexture *output = custom_sampled_texture(
-          &g_custom, screen, pass->output_texture);
+          &g_custom, g_hires[screen], screen, pass->output_texture);
       SampledTexture *input = custom_sampled_texture(
-          &g_custom, screen, pass->sampler_textures[0]);
+          &g_custom, g_hires[screen], screen, pass->sampler_textures[0]);
       if (!output || !output->framebuffer || !input ||
           !g_custom.pipelines[pass_index]) return 0;
       const VkExtent2D extent = {output->width, output->height};
@@ -2070,7 +2237,7 @@ static int record_custom_filter_chains(
       vkCmdSetViewport(command, 0, 1, &viewport);
       vkCmdSetScissor(command, 0, 1, &scissor);
       const VkDescriptorSet descriptor =
-          g_custom.descriptors[screen][pass_index];
+          g_custom.descriptors[g_hires[screen]][screen][pass_index];
       vkCmdBindDescriptorSets(command, VK_PIPELINE_BIND_POINT_GRAPHICS,
                               g_custom.pipeline_layout, 0, 1, &descriptor,
                               0, NULL);
@@ -2141,9 +2308,9 @@ static int record_filter_chains(VkCommandBuffer command,
       vkCmdSetScissor(command, 0, 1, &scissor);
       VkDescriptorSet descriptor;
       if (pass->shader == DRASTIC_DFX_SMAA_WEIGHT)
-        descriptor = g_filter_descriptors[screen][0];
+        descriptor = g_filter_descriptors[g_hires[screen]][screen][0];
       else if (pass->shader == DRASTIC_DFX_SMAA_BLEND)
-        descriptor = g_filter_descriptors[screen][1];
+        descriptor = g_filter_descriptors[g_hires[screen]][screen][1];
       else
         descriptor = g_textures[input_index].descriptors[
             pass->inputs[0].sampler];
@@ -2191,10 +2358,10 @@ static int record_custom_final_draws(VkCommandBuffer command,const DrasticRuntim
   for (uint32_t index = 0; index < g_custom_draw_count; index++) {
     const CustomFinalDraw *draw = &g_custom_draws[index];
     SampledTexture *input = custom_sampled_texture(
-        &g_custom, draw->screen, pass->sampler_textures[0]);
+        &g_custom, g_hires[draw->screen], draw->screen, pass->sampler_textures[0]);
     if (!input) return 0;
     const VkDescriptorSet descriptor =
-        g_custom.descriptors[draw->screen][pass_index];
+        g_custom.descriptors[g_hires[draw->screen]][draw->screen][pass_index];
     vkCmdBindDescriptorSets(command, VK_PIPELINE_BIND_POINT_GRAPHICS,
                             g_custom.pipeline_layout, 0, 1, &descriptor,
                             0, NULL);
@@ -2241,10 +2408,7 @@ static void record_batches(VkCommandBuffer command, uint32_t first, uint32_t las
   }
 }
 
-static int record_commands(VkCommandBuffer command, uint32_t image_index,
-                           int upload_screens,
-                           int upload_overlay, int overlay_texture,
-                           const DrasticRuntimeConfig *config) {
+static int begin_commands(VkCommandBuffer command, int upload_screens) {
   vkResetCommandBuffer(command, 0);
   const VkCommandBufferBeginInfo begin = {
     .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
@@ -2257,6 +2421,12 @@ static int record_commands(VkCommandBuffer command, uint32_t image_index,
     record_image_upload(command, &g_textures[TEXTURE_BOTTOM],
                         g_staging_base + g_texture_offsets[TEXTURE_BOTTOM]);
   }
+  return 1;
+}
+
+static int record_commands(VkCommandBuffer command, uint32_t image_index,
+                           int upload_overlay, int overlay_texture,
+                           const DrasticRuntimeConfig *config) {
   if (upload_overlay)
     record_image_upload(command, &g_textures[overlay_texture],
                         g_staging_base + g_texture_offsets[overlay_texture]);
@@ -2320,7 +2490,7 @@ static int lsfg_try_create(void) {
     .extent = g_extent,
     .swapchain_images = g_swap_images,
     .swapchain_image_count = g_image_count,
-    .shader_dll_path = lsfg_dll_path(),
+    .shader_dll_path = DATA_ROOT "/lsfg/Lossless.dll",
     .flow_scale = flow_scale,
     .performance_mode = prefs_get_bool("Wrapper/LSFGPerformance", true),
   };
@@ -2343,7 +2513,7 @@ bool drastic_renderer_init(const DrasticRuntimeConfig *config) {
   }
   int lsfg_launch_enabled =
       prefs_get_bool("Wrapper/LSFGEnabled", false) &&
-      file_readable(lsfg_dll_path());
+      file_readable(DATA_ROOT "/lsfg/Lossless.dll");
   if (lsfg_launch_enabled && !enable_nvk_no_cbuf())
     lsfg_launch_enabled = 0;
   g_lsfg_pipeline_prepared = lsfg_launch_enabled;
@@ -2472,16 +2642,57 @@ static void stage_screen_pixels(uint8_t *destination,
   memcpy(destination, source, pixels * sizeof(uint32_t));
 }
 
+/* With a frame, it stays locked if its bytes_per_pixel isn't 0 afterwards. */
 static void capture_core_frame(DrasticCoreRenderFrame core_render,
-                               void *env, void *clazz, int *consumed) {
+                               void *env, void *clazz, int *consumed,
+                               DrasticNativeFrame *frame) {
+  if (frame) memset(frame, 0, sizeof(*frame));
   if (*consumed) return;
+  *consumed = 1;
   const size_t pixels = (size_t)g_ds_width * g_ds_height;
+  DrasticNativeFrame native;
+  if (drastic_native_frame_lock(&native)) {
+    for (unsigned screen = 0; screen < 2; screen++)
+      if (native.width[screen] == g_ds_width)
+        drastic_vk_capture_pixels(g_core_pixels + screen * pixels, native.pixels[screen],
+                                  pixels, native.bytes_per_pixel);
+    if (frame) *frame = native;
+    else drastic_native_frame_unlock(NULL, NULL, 3);
+    return;
+  }
   drastic_vk_capture_begin(g_core_pixels, g_core_pixels + pixels,
                            g_ds_width, g_ds_height);
   core_render(env, clazz, (int)DRASTIC_VK_CAPTURE_TOP_TEXTURE,
               (int)DRASTIC_VK_CAPTURE_BOTTOM_TEXTURE, 0);
   drastic_vk_capture_end();
-  *consumed = 1;
+}
+
+static int flush_staging(void) {
+  if (g_staging_coherent) return 1;
+  const VkMappedMemoryRange range = {
+    .sType = VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE,
+    .memory = g_staging_memory,
+    .offset = g_staging_base,
+    .size = g_staging_stride,
+  };
+  return vk_ok(vkFlushMappedMemoryRanges(g_device, 1, &range));
+}
+
+/* Runs what is recorded when there is no image to show it in: the textures
+ * already count on it. */
+static void submit_unshown(uint32_t slot_index) {
+  RenderFrameSlot *frame = &g_frame_slots[slot_index];
+  if (!vk_ok(vkEndCommandBuffer(frame->command)) || !flush_staging() ||
+      !vk_ok(vkResetFences(g_device, 1, &frame->fence)))
+    return;
+  const VkSubmitInfo submit = {
+    .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
+    .commandBufferCount = 1,
+    .pCommandBuffers = &frame->command,
+  };
+  if (!vk_ok(vkQueueSubmit(g_queue, 1, &submit, frame->fence))) return;
+  frame->pending = 1;
+  g_frame_slot_cursor = (slot_index + 1) % g_frame_slot_count;
 }
 
 static int wait_frame_slot(uint32_t slot_index) {
@@ -2529,14 +2740,15 @@ void drastic_renderer_present(const DrasticRuntimeConfig *config,
     config=&fallback;
   }
   const int upload_screens = consume_core_frame;
-  const int defer_core_capture = consume_core_frame && g_low_latency;
+  /* (the GPU's 3D belongs to the same frame, and is read while this one is recorded) */
+  const int capture_with_3d = consume_core_frame && drastic_gpu3d_scale() > 1;
   int core_frame_consumed = !consume_core_frame;
   /* Use DraStic's own renderFrame selection instead of getScreenBuffers().
    * The latter reads the active producer buffer; renderFrame atomically picks
    * the completed buffer and both screen regions before invoking our Vulkan
    * upload hooks. */
-  if (consume_core_frame && !defer_core_capture)
-    capture_core_frame(core_render, env, clazz, &core_frame_consumed);
+  if (consume_core_frame && !capture_with_3d)
+    capture_core_frame(core_render, env, clazz, &core_frame_consumed, NULL);
 
   /* Complete the LSFG -> native-present handoff before acquiring or writing
    * the first ordinary frame. Destroying the backend later, after the native
@@ -2550,12 +2762,18 @@ void drastic_renderer_present(const DrasticRuntimeConfig *config,
   const uint32_t slot_index = g_frame_slot_cursor;
   RenderFrameSlot *frame = &g_frame_slots[slot_index];
   if (!wait_frame_slot(slot_index)) {
-    capture_core_frame(core_render, env, clazz, &core_frame_consumed);
+    capture_core_frame(core_render, env, clazz, &core_frame_consumed, NULL);
     return;
   }
   g_staging_base = (VkDeviceSize)slot_index * g_staging_stride;
   VkResult result;
 
+  if (upload_screens && !capture_with_3d && g_gpu3d_scale &&
+      vkDeviceWaitIdle(g_device) == VK_SUCCESS) {
+    destroy_hires();
+    drastic_gpu3d_vk_release_targets();
+    g_gpu3d_scale = g_gpu3d_serial = 0;
+  }
   if (g_filtered_filter != config->video_filter) {
     g_filtered_filter = config->video_filter;
     g_filter_valid[0] = g_filter_valid[1] = 0;
@@ -2583,22 +2801,11 @@ void drastic_renderer_present(const DrasticRuntimeConfig *config,
       overlay->width == (int)g_textures[overlay_texture].width &&
       overlay->height == (int)g_textures[overlay_texture].height;
 
-  uint32_t image_index = 0;
-  const VkResult acquired = vkAcquireNextImageKHR(
-      g_device, g_swapchain, UINT64_C(50000000), frame->acquired,
-      VK_NULL_HANDLE,
-      &image_index);
-  if (acquired == VK_TIMEOUT) {
-    capture_core_frame(core_render, env, clazz, &core_frame_consumed);
-    return;
-  }
-  if (acquired != VK_SUCCESS && acquired != VK_SUBOPTIMAL_KHR) {
-    capture_core_frame(core_render, env, clazz, &core_frame_consumed);
-    return;
-  }
-
-  if (defer_core_capture)
-    capture_core_frame(core_render, env, clazz, &core_frame_consumed);
+  /* Taken before the wait for the display: a picture that completes during it
+   * is the next one. */
+  DrasticNativeFrame native = {0};
+  if (capture_with_3d)
+    capture_core_frame(core_render, env, clazz, &core_frame_consumed, &native);
   if (upload_screens) {
     const size_t pixels = (size_t)g_ds_width * g_ds_height;
     stage_screen_pixels(g_staging_mapped + g_staging_base +
@@ -2608,6 +2815,37 @@ void drastic_renderer_present(const DrasticRuntimeConfig *config,
                             g_texture_offsets[TEXTURE_BOTTOM],
                         g_core_pixels + pixels);
   }
+  const int begun = begin_commands(frame->command, upload_screens);
+  if (native.bytes_per_pixel) {
+    if (begun) record_gpu3d(frame->command, slot_index, &native);
+    drastic_native_frame_unlock(NULL, NULL, 3);
+  } else if (upload_screens) {
+    g_hires[0] = g_hires[1] = 0;
+  }
+  if (!begun) return;
+
+  uint32_t image_index = 0;
+  const VkResult acquired = vkAcquireNextImageKHR(
+      g_device, g_swapchain, UINT64_C(50000000), frame->acquired,
+      VK_NULL_HANDLE,
+      &image_index);
+  if (acquired != VK_SUCCESS && acquired != VK_SUBOPTIMAL_KHR) {
+    submit_unshown(slot_index);
+    return;
+  }
+  if (consume_core_frame) drastic_native_frame_acquired();
+  for (int screen = 0; screen < 2; screen++) {
+    if (!g_hires[screen] || overlay_texture == TEXTURE_MENU) continue;
+    const int ready = config->video_filter == DRASTIC_FILTER_CUSTOM
+        ? prepare_hires_custom(screen) : prepare_hires_filter(screen, config->video_filter);
+    if (!ready) {
+      // Keep the GPU image visible even if its post-processing targets exceed memory.
+      fallback = *config;
+      fallback.video_filter = DRASTIC_FILTER_NEAREST;
+      config = &fallback;
+      break;
+    }
+  }
   if (upload_overlay) {
     const size_t bytes = (size_t)overlay->width * overlay->height *
                          sizeof(uint32_t);
@@ -2616,20 +2854,8 @@ void drastic_renderer_present(const DrasticRuntimeConfig *config,
            overlay_pixels, bytes);
   }
   build_draws(config, overlay, artwork);
-  if (!g_staging_coherent) {
-    const VkMappedMemoryRange range = {
-      .sType = VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE,
-      .memory = g_staging_memory,
-      .offset = g_staging_base,
-      .size = g_staging_stride,
-    };
-    result = vkFlushMappedMemoryRanges(g_device, 1, &range);
-    if (!vk_ok(result)) {
-      return;
-    }
-  }
-  if (!record_commands(frame->command, image_index, upload_screens,
-                       upload_overlay,
+  if (!flush_staging()) return;
+  if (!record_commands(frame->command, image_index, upload_overlay,
                        overlay_texture, config)) {
     return;
   }
@@ -2685,7 +2911,10 @@ void drastic_renderer_present(const DrasticRuntimeConfig *config,
       return;
   }
   if (consume_core_frame) {
-    saltynx_set_resolution(g_ds_width, g_ds_height);
+    if (g_hires[0] || g_hires[1])
+      saltynx_set_resolution(GPU3D_WIDTH * g_gpu3d_scale, GPU3D_LINES * g_gpu3d_scale);
+    else
+      saltynx_set_resolution(g_ds_width, g_ds_height);
     saltynx_frame(3);
   }
   g_frames++;
@@ -2727,6 +2956,11 @@ void drastic_renderer_shutdown(void) {
   __atomic_store_n(&g_lsfg_runtime_available, 0, __ATOMIC_RELEASE);
   __atomic_store_n(&g_lsfg_enabled_requested, 0, __ATOMIC_RELEASE);
   if (g_device) {
+    destroy_hires();
+    if (g_gpu3d_ready) drastic_gpu3d_vk_shutdown();
+    g_gpu3d_ready = 0;
+    g_gpu3d_scale = 0;
+    g_gpu3d_serial = 0;
     destroy_custom_state(&g_custom);
     for (uint32_t index = 0; index < g_frame_slot_count; index++) {
       RenderFrameSlot *slot = &g_frame_slots[index];

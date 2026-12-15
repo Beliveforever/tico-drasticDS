@@ -238,6 +238,10 @@ void prefs_init(const char *path) {
   snprintf(ini_path, sizeof(ini_path), "%s", path ? path : PREFS_PATH);
   seed_critical_defaults();
   parse_file(ini_path);
+#ifdef WOPLAY_MODULE
+  // Ignore legacy backend choices when migrating low-latency settings.
+  put_entry("Wrapper/Renderer", "vk");
+#endif
   prefs_remove("Wrapper/CpuBoost");
   prefs_remove("Wrapper/LSFGDllPath");
   const float lsfg_flow = prefs_get_float("Wrapper/LSFGFlowScale", 0.25f);

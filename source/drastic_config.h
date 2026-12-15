@@ -10,6 +10,8 @@
 extern "C" {
 #endif
 
+#define DRASTIC_GPU3D_SCALE_LIMIT 6
+
 typedef enum {
   DRASTIC_LAYOUT_VERTICAL,
   DRASTIC_LAYOUT_HORIZONTAL,
@@ -67,6 +69,7 @@ typedef struct {
   int integer_scale;
   int custom_aspect_lock;
   int low_latency;
+  int gpu3d_scale;
   DrasticVideoFilter video_filter;
   int output_sampling; /* -1 keeps the filter preset’s final sampler. */
   char custom_shader[DRASTIC_CUSTOM_SHADER_PATH_MAX];

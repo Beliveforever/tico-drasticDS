@@ -39,6 +39,8 @@ typedef struct LsfgNxCreateInfo {
 } LsfgNxCreateInfo;
 
 LsfgNxRuntime *lsfg_nx_create(const LsfgNxCreateInfo *info);
+const char *lsfg_nx_last_error(void);
+bool lsfg_nx_has_vulkan_shaders(const char *path);
 void lsfg_nx_destroy(LsfgNxRuntime *runtime);
 
 /*

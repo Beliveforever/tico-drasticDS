@@ -3,6 +3,7 @@
 #include "lsfg_bridge.h"
 
 #include "lsfg-vk-backend/lsfgvk.hpp"
+#include "extraction/dll_reader.hpp"
 #include "lsfg-vk-common/vulkan/command_buffer.hpp"
 #include "lsfg-vk-common/vulkan/fence.hpp"
 #include "lsfg-vk-common/vulkan/semaphore.hpp"
@@ -11,6 +12,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdio>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -19,6 +21,10 @@
 #include <string>
 #include <utility>
 #include <vector>
+
+#ifndef LSFG_NX_CACHE_PATH
+#define LSFG_NX_CACHE_PATH "/switch/drastic/cache/lsfg-vk-pipeline-cache.bin"
+#endif
 
 namespace {
 
@@ -85,8 +91,7 @@ struct LsfgNxRuntime {
             .queueFamilyIndex = info.queue_family_index,
             .queue = info.queue,
             .getInstanceProcAddr = info.get_instance_proc_addr,
-            .pipelineCachePath = std::filesystem::path(
-                "/switch/drastic/cache/lsfg-vk-pipeline-cache.bin")
+            .pipelineCachePath = std::filesystem::path(LSFG_NX_CACHE_PATH)
         };
 
         backend = std::make_unique<lsfgvk::backend::Instance>(
@@ -322,12 +327,32 @@ private:
     size_t slotCursor{};
 };
 
+static thread_local char lsfg_error[512];
+extern "C" const char *lsfg_nx_last_error(void) { return lsfg_error; }
+extern "C" bool lsfg_nx_has_vulkan_shaders(const char *path) {
+    if (!path || !*path) return false;
+    try {
+        const auto resources = lsfgvk::backend::extractResourcesFromDLL(path);
+        // Same FP32 generator resource as shader_registry.cpp. Older
+        // DirectX-only releases must not change the NVK compiler settings.
+        const auto& data = resources.at(49 + 256 + 49);
+        return data.size() >= 20 && data[0] == 3 && data[1] == 2 &&
+               data[2] == 0x23 && data[3] == 7;
+    } catch (...) {
+        return false;
+    }
+}
+
 extern "C" LsfgNxRuntime *lsfg_nx_create(const LsfgNxCreateInfo *info) {
+    lsfg_error[0] = 0;
     if (!info) return nullptr;
 
     try {
         auto runtime = std::make_unique<LsfgNxRuntime>(*info);
         return runtime.release();
+    } catch (const std::exception& e) {
+        std::snprintf(lsfg_error, sizeof(lsfg_error), "%s", e.what());
+        return nullptr;
     } catch (...) {
         return nullptr;
     }
@@ -348,6 +373,8 @@ extern "C" bool lsfg_nx_present(LsfgNxRuntime *runtime, VkQueue queue,
     try {
         *result = runtime->present(queue, *presentInfo);
         return true;
+    } catch (const std::exception& e) {
+        std::snprintf(lsfg_error, sizeof(lsfg_error), "%s", e.what());
     } catch (...) {
     }
 

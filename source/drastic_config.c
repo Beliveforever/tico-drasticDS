@@ -54,6 +54,19 @@ static uint64_t flag_if(bool enabled, unsigned bit) {
   return enabled ? (UINT64_C(1) << bit) : 0;
 }
 
+static int read_gpu3d_scale(void) {
+  // WoPlay stores old profiles by key. Keep false/true as Off/2x so both
+  // global and game-specific overrides survive an upgrade.
+#ifdef WOPLAY_MODULE
+  const int scale = prefs_get_bool("Drastic/Hires3D", false) ? 2 :
+      prefs_get_int("Drastic/Hires3D", 0);
+#else
+  const int scale = prefs_get_int("Wrapper/Gpu3DScale",
+      prefs_get_bool("Drastic/Hires3D", false) ? 2 : 0);
+#endif
+  return scale < 2 ? 0 : clamp_int(scale, 2, DRASTIC_GPU3D_SCALE_LIMIT);
+}
+
 uint64_t drastic_config_build_core_config(void) {
   const int frameskip = clamp_int(prefs_get_int("Drastic/FrameskipValue", 0), 0, 9);
   const int frameskip_type = clamp_int(prefs_get_int("Drastic/FrameskipType", 0), 0, 3);
@@ -85,7 +98,6 @@ uint64_t drastic_config_build_core_config(void) {
   value |= flag_if(prefs_get_bool("Drastic/FixMainEngineScreen", false), 35);
   value |= flag_if(prefs_get_bool("Drastic/RtcSystemTime", true), 39);
   value |= flag_if(prefs_get_bool("Drastic/DisableEdgeMarking", false), 40);
-  value |= flag_if(prefs_get_bool("Drastic/Hires3D", false), 41);
   value |= flag_if(prefs_get_bool("Drastic/LuaEnabled", true), 42);
   value |= flag_if(prefs_get_bool("Drastic/FrameskipSafe", false), 47);
   value |= flag_if(prefs_get_bool("Drastic/PreloadRoms", true), 48);
@@ -213,6 +225,7 @@ void drastic_config_load(DrasticRuntimeConfig *config) {
   config->custom_aspect_lock =
       prefs_get_bool("Wrapper/CustomAspectLock", true);
   config->low_latency = prefs_get_bool("Wrapper/LowLatency", true);
+  config->gpu3d_scale = read_gpu3d_scale();
   config->video_filter = read_filter(config);
   config->output_sampling = -1;
 #ifdef WOPLAY_MODULE

@@ -51,6 +51,39 @@
           "title": "显示",
           "options": [
             {
+              "key": "Drastic/Hires3D",
+              "label": "GPU 3D 渲染倍率",
+              "menu_list": true,
+              "default": "false",
+              "type": "enum",
+              "choices": [
+                {
+                  "value": "false",
+                  "label": "关闭"
+                },
+                {
+                  "value": "true",
+                  "label": "2×（512×384）"
+                },
+                {
+                  "value": "3",
+                  "label": "3×（768×576）"
+                },
+                {
+                  "value": "4",
+                  "label": "4×（1024×768）"
+                },
+                {
+                  "value": "5",
+                  "label": "5×（1280×960）"
+                },
+                {
+                  "value": "6",
+                  "label": "6×（1536×1152）"
+                }
+              ]
+            },
+            {
               "key": "Wrapper/Layout",
               "label": "双屏布局",
               "default": "horizontal",
@@ -221,22 +254,6 @@
             {
               "key": "Drastic/DisableEdgeMarking",
               "label": "关闭边缘标记",
-              "default": "false",
-              "type": "enum",
-              "choices": [
-                {
-                  "value": "true",
-                  "label": "开启"
-                },
-                {
-                  "value": "false",
-                  "label": "关闭"
-                }
-              ]
-            },
-            {
-              "key": "Drastic/Hires3D",
-              "label": "高分辨率 3D",
               "default": "false",
               "type": "enum",
               "choices": [
@@ -1137,7 +1154,7 @@
       "displayTab": "着色器",
       "sections": [
         {
-          "title": "Vulkan · 内置效果",
+          "title": "内置效果",
           "options": [
             {
               "key": "Wrapper/Sampling",
@@ -1275,7 +1292,7 @@
           "options": [
             {
               "key": "Wrapper/LSFGEnabled",
-              "label": "启用 LSFG 补帧（需 Lossless.dll，重启生效）",
+              "label": "LSFG 补帧（需 Lossless.dll，重启生效）",
               "default": "false",
               "type": "enum",
               "choices": [

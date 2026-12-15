@@ -29,6 +29,7 @@ glslang=${GLSLANG_VALIDATOR:-$(command -v glslangValidator.exe || command -v gls
 uam=${UAM:-$(command -v uam.exe || command -v uam)}
 "$python" tools/build_dfx.py --source "$apk/assets/shaders" --output "$dfx" --glslang "$glslang"
 "$python" tools/build_deko3d.py --source "$apk/assets/shaders" --output "$dfx" --uam "$uam"
+"$python" tools/build_gpu3d.py --output "$dfx/include/gpu3d_shaders.h" --glslang "$glslang" --uam "$uam"
 smb=${LIBSMB2_SOURCE:-$cache/storage/_deps/libsmb2-src}
 usb=${LIBUSBHSFS_SOURCE:-$cache/storage/_deps/libusbhsfs-src}
 make -j"$jobs" WOPLAY_MODULE=1 WOPLAY_SDK="$native" MESA_SDK="$mesa" DFX_GENERATED="$dfx" \

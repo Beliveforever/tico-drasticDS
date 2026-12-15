@@ -10,6 +10,7 @@
 #include <string.h>
 
 #include "config.h"
+#include "drastic_gpu3d.h"
 #include "libc_shim.h"
 #include "drastic_renderer.h"
 #include "drastic_background.h"
@@ -22,6 +23,8 @@
 #include "prefs.h"
 #ifdef WOPLAY_MODULE
 #include "native_game.h"
+#include "tico_glass.h"
+#include "state_thumbnail.h"
 #endif
 
 #define MENU_CHEAT_LIMIT DRASTIC_CHEAT_LIMIT
@@ -101,6 +104,7 @@ struct DrasticIngameMenu {
   int editor_screen;
 #ifdef WOPLAY_MODULE
   uint32_t *preview_pixels;
+  struct WoStateImages state_images;
   bool settings_dirty;
 #endif
 };
@@ -232,7 +236,7 @@ static void copy_java_bytes(void *array, char *destination, size_t size) {
   jni_release_byte_array(array);
 }
 
-static void refresh_snapshot(DrasticIngameMenu *menu) {
+static void read_snapshot(DrasticIngameMenu *menu, int slot) {
   if (!menu->core.get_snapshots || !menu->snapshot_top ||
       !menu->snapshot_bottom) {
     menu->snapshot_valid = 0;
@@ -241,7 +245,7 @@ static void refresh_snapshot(DrasticIngameMenu *menu) {
   memset(menu->snapshot_top, 0, 256 * 192 * sizeof(*menu->snapshot_top));
   memset(menu->snapshot_bottom, 0, 256 * 192 * sizeof(*menu->snapshot_bottom));
   menu->core.get_snapshots(menu->core.env, menu->core.clazz,
-                           *menu->state_slot, menu->snapshot_top_array,
+                           slot, menu->snapshot_top_array,
                            menu->snapshot_bottom_array);
   menu->snapshot_valid = 0;
   for (int index = 0; index < 256 * 192; index++) {
@@ -251,6 +255,10 @@ static void refresh_snapshot(DrasticIngameMenu *menu) {
     }
   }
   menu->redraw = 1;
+}
+
+static void refresh_snapshot(DrasticIngameMenu *menu) {
+  read_snapshot(menu, *menu->state_slot);
 }
 
 static int state_filename_matches_slot(const char *name, int slot) {
@@ -1040,6 +1048,7 @@ enum EmulationMenuItem {
   EMULATION_SAFE_SKIP,
   EMULATION_FAST_FORWARD,
   EMULATION_THREADED_3D,
+  EMULATION_GPU_3D,
   EMULATION_CHEATS,
   EMULATION_FPS,
   EMULATION_AUTOSAVE,
@@ -1052,12 +1061,15 @@ static void render_emulation(DrasticIngameMenu *menu) {
   static const char *ff_speeds[] = {"50%", "150%", "200%", "300%", "400%", "Unlimited"};
   const int method = clamp_int(prefs_get_int("Drastic/FrameskipType", 0), 0, 3);
   const int speed = clamp_int(prefs_get_int("Drastic/FastForwardSpeed", 2), 0, 5);
-  char frameskip[24], autosave[24];
+  char frameskip[24], autosave[24], gpu3d[24] = "Off";
   snprintf(frameskip, sizeof(frameskip), "%d", prefs_get_int("Drastic/FrameskipValue", 0));
   if (menu->config->autosave_seconds)
     snprintf(autosave, sizeof(autosave), "%d min", menu->config->autosave_seconds / 60);
   else
     snprintf(autosave, sizeof(autosave), "Off");
+
+  if (menu->config->gpu3d_scale)
+    snprintf(gpu3d, sizeof(gpu3d), "%dx", menu->config->gpu3d_scale);
 
   const MenuRow rows[EMULATION_ITEM_COUNT] = {
     [EMULATION_FRAMESKIP] = {.label = "Frames to skip", .type = ROW_ADJUST,
@@ -1070,6 +1082,8 @@ static void render_emulation(DrasticIngameMenu *menu) {
                                  .value = ff_speeds[speed]},
     [EMULATION_THREADED_3D] = {.label = "Threaded 3D", .type = ROW_TOGGLE,
                                .on = prefs_get_bool("Drastic/Threaded3D", true)},
+    [EMULATION_GPU_3D] = {.label = "GPU 3D resolution", .type = ROW_ADJUST,
+                          .value = gpu3d},
     [EMULATION_CHEATS] = {.label = "Enable cheats", .type = ROW_TOGGLE,
                           .on = prefs_get_bool("Drastic/CheatsEnabled", true)},
     [EMULATION_FPS] = {.label = "FPS counter", .type = ROW_TOGGLE,
@@ -1930,6 +1944,17 @@ static void update_emulation(DrasticIngameMenu *menu, u64 pressed) {
     }
     case EMULATION_THREADED_3D: save_bool("Drastic/Threaded3D",
                       !prefs_get_bool("Drastic/Threaded3D", true)); break;
+    case EMULATION_GPU_3D: {
+      /* 0 is off, and there is no 1. */
+      int scale = menu->config->gpu3d_scale + direction;
+      if (scale == 1) scale = direction > 0 ? 2 : 0;
+      if (scale < 0) scale = DRASTIC_GPU3D_SCALE_LIMIT;
+      if (scale > DRASTIC_GPU3D_SCALE_LIMIT) scale = 0;
+      menu->config->gpu3d_scale = scale;
+      save_int("Wrapper/Gpu3DScale", scale);
+      drastic_gpu3d_set_scale((unsigned)scale);
+      break;
+    }
     case EMULATION_CHEATS:
       save_bool("Drastic/CheatsEnabled",
                 !prefs_get_bool("Drastic/CheatsEnabled", true));
@@ -2170,7 +2195,6 @@ DrasticIngameMenu *drastic_menu_create(DrasticRuntimeConfig *config,
 }
 
 #ifdef WOPLAY_MODULE
-#include "tico_glass.h"
 #include "drastic_deko_renderer.h"
 #include "drastic_native_frame.h"
 #include "drastic_renderer.h"
@@ -2210,6 +2234,8 @@ static void reload_woplay_menu_settings(DrasticIngameMenu *menu) {
   const DrasticRuntimeConfig previous = *config;
   prefs_load_woplay();
   drastic_config_load(config);
+  if (previous.gpu3d_scale != config->gpu3d_scale)
+    drastic_gpu3d_set_scale((unsigned)config->gpu3d_scale);
   *menu->state_slot = prefs_get_int("Wrapper/StateSlot", *menu->state_slot);
 
   char error[192] = {0};
@@ -2252,6 +2278,38 @@ static void reload_woplay_menu_settings(DrasticIngameMenu *menu) {
                                   ? OPENSLES_MIC_SOURCE_EXTERNAL : OPENSLES_MIC_SOURCE_SIMULATED);
 }
 
+static void clear_state_images(DrasticIngameMenu *menu) {
+  for (int i = 0; i < 10; ++i) free(menu->state_images.rgba[i]);
+  menu->state_images = (struct WoStateImages){0};
+}
+
+static void update_state_images(DrasticIngameMenu *menu, unsigned occupied) {
+  struct WoStateImages *images = &menu->state_images;
+  images->width = STATE_IMAGE_WIDTH;
+  images->height = STATE_IMAGE_HEIGHT;
+  if (menu->core.is_saving && menu->core.is_saving(menu->core.env, menu->core.clazz)) return;
+  images->available &= occupied;
+  // Decode at most one embedded pair per frame. This also handles old DSS files
+  // and saves made with the hotkey outside the pause menu.
+  unsigned wanted = occupied & images->requested & ~images->available;
+  if (!wanted) return;
+  const unsigned i = __builtin_ctz(wanted);
+  if (i >= 10) return;
+  read_snapshot(menu, i);
+  free(images->rgba[i]);
+  images->rgba[i] = NULL;
+  if (menu->snapshot_valid) {
+    uint8_t *rgba = malloc(4 * STATE_IMAGE_WIDTH * STATE_IMAGE_HEIGHT);
+    if (rgba) {
+      drastic_snapshot_screen(rgba, menu->snapshot_top, 0);
+      drastic_snapshot_screen(rgba, menu->snapshot_bottom, 1);
+      images->rgba[i] = rgba;
+    }
+  }
+  ++images->revision[i];
+  images->available |= 1u << i;
+}
+
 static void woplay_menu_frame(DrasticIngameMenu *menu) {
   struct WoPauseFrame frame = {0};
   frame.renderWidth = panel_width;
@@ -2291,7 +2349,8 @@ static void woplay_menu_frame(DrasticIngameMenu *menu) {
     }
     frame.cheats = codes;
   }
-  const uint8_t *pixels = wo_glass_frame(&frame);
+  update_state_images(menu, frame.occupied);
+  const uint8_t *pixels = wo_glass_frame_with_states(&frame, &menu->state_images);
   free(codes);
   if (!pixels) {
     woplay_core_log(4,"menu","Could not render the WoPlay menu");
@@ -2306,8 +2365,14 @@ static void woplay_menu_frame(DrasticIngameMenu *menu) {
   switch (frame.action) {
     case WoResume: drastic_menu_close(menu,true); break;
     case WoSave: case WoLoad:
+      if (frame.index < 1 || frame.index > 10 ||
+          (menu->core.is_saving && menu->core.is_saving(menu->core.env, menu->core.clazz))) break;
       menu->selection[MENU_STATES] = *menu->state_slot = frame.index - 1;
       update_states(menu, frame.action == WoSave ? HidNpadButton_X : HidNpadButton_A);
+      if (frame.action == WoSave && menu->pending_snapshot) {
+        menu->state_images.available &= ~(1u << (frame.index - 1));
+        menu->pending_snapshot = 0;
+      }
       break;
     case WoCheat:
       menu->selection[MENU_CHEATS] = frame.index + 1;
@@ -2334,6 +2399,7 @@ void drastic_menu_destroy(DrasticIngameMenu *menu) {
   if (!menu) return;
 #ifdef WOPLAY_MODULE
   free(menu->preview_pixels);
+  clear_state_images(menu);
 #endif
   free_cheats(menu);
   free(menu->backgrounds);
@@ -2367,6 +2433,7 @@ void drastic_menu_close(DrasticIngameMenu *menu, bool resume_core) {
   if (!menu || !menu->open) return;
 #ifdef WOPLAY_MODULE
   wo_glass_end();
+  clear_state_images(menu);
   free(menu->preview_pixels);menu->preview_pixels=NULL;
 #endif
   if (menu->page==MENU_BACKGROUND_PICKER) {
