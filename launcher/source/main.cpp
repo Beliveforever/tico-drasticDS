@@ -516,7 +516,9 @@ static const Choice C_lsfgFlow[] = { {"Quarter (recommended)","0.25"},
                                      {"Half","0.5"} };
 static const Choice C_layout[]   = { {"Vertical","vertical"}, {"Horizontal","horizontal"},
                                      {"Top screen only","top"}, {"Touch screen only","bottom"},
-                                     {"Hybrid (top large)","hybrid_top"}, {"Hybrid (touch large)","hybrid_bottom"},
+                                     {"Top priority","priority_top"}, {"Touch priority","priority_bottom"},
+                                     {"PiP (top large)","pip_top"}, {"PiP (touch large)","pip_bottom"},
+                                     {"Triple (top large)","hybrid_top"}, {"Triple (touch large)","hybrid_bottom"},
                                      {"Custom","custom"} };
 static const Choice C_rotation[] = { {"0 degrees","0"}, {"90 degrees","1"}, {"180 degrees","2"}, {"270 degrees","3"} };
   static const Choice C_filter[]   = { {"Nearest","nearest"}, {"Linear","linear"},
@@ -4487,9 +4489,7 @@ public:
       config.swap_screens=!strcmp(iniGet("Wrapper/SwapScreens","false"),"true");
       config.custom_aspect_lock=!strcmp(iniGet("Wrapper/CustomAspectLock","true"),"true");
       const char *layout=iniGet("Wrapper/Layout","horizontal");
-      const char *layouts[]={"vertical","horizontal","top","bottom","hybrid_top","hybrid_bottom","custom"};
-      config.layout=DRASTIC_LAYOUT_HORIZONTAL;
-      for(int i=0;i<7;i++)if(!strcmp(layout,layouts[i]))config.layout=(DrasticLayoutMode)i;
+      config.layout=drastic_layout_from_key(layout);
       const char *keys[2][4]={{"Wrapper/CustomTopX","Wrapper/CustomTopY","Wrapper/CustomTopW","Wrapper/CustomTopH"},
         {"Wrapper/CustomBottomX","Wrapper/CustomBottomY","Wrapper/CustomBottomW","Wrapper/CustomBottomH"}};
       const char *defaults[2][4]={{"0.03","0.20666667","0.44","0.58666667"},{"0.53","0.20666667","0.44","0.58666667"}};

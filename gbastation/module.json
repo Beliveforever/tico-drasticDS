@@ -1,7 +1,7 @@
 {
   "id": "drastic",
   "name": "DraStic",
-  "version": "1.2.1",
+  "version": "1.2.2",
   "nro": "woplay-drastic.nro",
   "settings": "../../config/cores/drastic/settings.json",
   "displayPresetOptions": [

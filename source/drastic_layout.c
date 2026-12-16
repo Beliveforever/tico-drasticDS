@@ -2,6 +2,25 @@
 #include "drastic_rotation.h"
 #include <math.h>
 #include <stddef.h>
+#include <string.h>
+
+/* Keep old hybrid presets as three views, including saved per-game choices. */
+static const char *const layout_keys[] = {
+  "vertical", "horizontal", "top", "bottom", "hybrid_top", "hybrid_bottom",
+  "custom", "priority_top", "priority_bottom", "pip_top", "pip_bottom"
+};
+_Static_assert(sizeof(layout_keys) / sizeof(layout_keys[0]) == DRASTIC_LAYOUT_COUNT,
+               "Every layout needs a persisted key");
+
+DrasticLayoutMode drastic_layout_from_key(const char *key) {
+  for (int i = 0; key && i < DRASTIC_LAYOUT_COUNT; ++i)
+    if (!strcmp(key, layout_keys[i])) return (DrasticLayoutMode)i;
+  return DRASTIC_LAYOUT_HORIZONTAL;
+}
+
+const char *drastic_layout_key(DrasticLayoutMode mode) {
+  return layout_keys[(unsigned)mode < DRASTIC_LAYOUT_COUNT ? mode : DRASTIC_LAYOUT_HORIZONTAL];
+}
 
 static int clamp_int(int value, int minimum, int maximum) {
   if (value < minimum) return minimum;
@@ -69,6 +88,7 @@ static void set_rect(DrasticRuntimeConfig *config, int index, int screen,
   config->screens[index].screen = remap_screen(config, screen);
   config->screens[index].touch_target =
       config->screens[index].screen == 1;
+  config->screens[index].blocks_touch = false;
 }
 
 void drastic_config_calculate_layout(DrasticRuntimeConfig *config,
@@ -116,8 +136,24 @@ void drastic_config_calculate_layout(DrasticRuntimeConfig *config,
     set_rect(config, 0, screen, ((float)width - w) * 0.5f,
              ((float)height - h) * 0.5f, w, h);
     config->screen_count = 1;
+  } else if (config->layout == DRASTIC_LAYOUT_PIP_TOP ||
+             config->layout == DRASTIC_LAYOUT_PIP_BOTTOM) {
+    const int primary = config->layout == DRASTIC_LAYOUT_PIP_TOP ? 0 : 1;
+    float w, h, small_w, small_h;
+    fit_size(width, height, config->integer_scale, config->rotation, &w, &h);
+    fit_size(w * 0.34f, h * 0.34f, config->integer_scale,
+             config->rotation, &small_w, &small_h);
+    const float inset = fminf(w, h) * 0.025f;
+    set_rect(config, 0, primary, (width - w) * 0.5f, (height - h) * 0.5f, w, h);
+    set_rect(config, 1, 1 - primary, (width + w) * 0.5f - small_w - inset,
+             (height + h) * 0.5f - small_h - inset, small_w, small_h);
+    config->screens[1].blocks_touch = true;
+    config->screen_count = 2;
   } else {
-    const int primary = config->layout == DRASTIC_LAYOUT_HYBRID_TOP ? 0 : 1;
+    const bool priority = config->layout == DRASTIC_LAYOUT_PRIORITY_TOP ||
+                          config->layout == DRASTIC_LAYOUT_PRIORITY_BOTTOM;
+    const int primary = config->layout == DRASTIC_LAYOUT_HYBRID_TOP ||
+                        config->layout == DRASTIC_LAYOUT_PRIORITY_TOP ? 0 : 1;
     const float side_width = fminf((float)width * 0.27f, 384.0f);
     float small_w, small_h;
     fit_size(side_width, ((float)height - gap) * 0.5f,
@@ -129,6 +165,12 @@ void drastic_config_calculate_layout(DrasticRuntimeConfig *config,
     const float x = ((float)width - total_w) * 0.5f;
     set_rect(config, 0, primary, x, ((float)height - large_h) * 0.5f,
              large_w, large_h);
+    if (priority) {
+      set_rect(config, 1, 1 - primary, x + large_w + gap,
+               (height - small_h) * 0.5f, small_w, small_h);
+      config->screen_count = 2;
+      return;
+    }
     const float small_y = ((float)height - (small_h * 2.0f + gap)) * 0.5f;
     set_rect(config, 1, 0, x + large_w + gap, small_y, small_w, small_h);
     set_rect(config, 2, 1, x + large_w + gap, small_y + small_h + gap,
@@ -142,17 +184,22 @@ bool drastic_config_map_touch_rects(const DrasticScreenRect *screens,
                                     float panel_x, float panel_y,
                                     int *ds_x, int *ds_y) {
   if (!screens || screen_count <= 0) return false;
-  /* Prefer the largest bottom-screen rectangle in hybrid modes. */
+  /* Renderers composite in array order. A visible top-screen inset must
+     intercept hits before they reach the touch screen underneath it. */
   const DrasticScreenRect *target = NULL;
-  for (int index = 0; index < screen_count; index++) {
+  for (int index = screen_count - 1; index >= 0; --index) {
     const DrasticScreenRect *rect = &screens[index];
-    if (!rect->touch_target || rect->width <= 0.0f ||
+    if (rect->width <= 0.0f ||
         rect->height <= 0.0f || panel_x < rect->x || panel_y < rect->y ||
         panel_x >= rect->x + rect->width ||
         panel_y >= rect->y + rect->height)
       continue;
-    if (!target || rect->width * rect->height > target->width * target->height)
-      target = rect;
+    if (!rect->touch_target) {
+      if (rect->blocks_touch) return false;
+      continue;
+    }
+    target = rect;
+    break;
   }
   if (!target) return false;
   const float display_u = (panel_x - target->x) / target->width;

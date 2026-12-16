@@ -88,6 +88,7 @@
               "label": "双屏布局",
               "default": "horizontal",
               "type": "enum",
+              "menu_list": true,
               "choices": [
                 {
                   "value": "vertical",
@@ -106,12 +107,28 @@
                   "label": "仅下屏"
                 },
                 {
-                  "value": "hybrid_top",
+                  "value": "priority_top",
                   "label": "上屏优先"
                 },
                 {
-                  "value": "hybrid_bottom",
+                  "value": "priority_bottom",
                   "label": "下屏优先"
+                },
+                {
+                  "value": "pip_top",
+                  "label": "混合小窗 · 上屏为主"
+                },
+                {
+                  "value": "pip_bottom",
+                  "label": "混合小窗 · 下屏为主"
+                },
+                {
+                  "value": "hybrid_top",
+                  "label": "三视图 · 上屏为主"
+                },
+                {
+                  "value": "hybrid_bottom",
+                  "label": "三视图 · 下屏为主"
                 },
                 {
                   "value": "custom",

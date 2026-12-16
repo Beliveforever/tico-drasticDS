@@ -20,7 +20,15 @@ typedef enum {
   DRASTIC_LAYOUT_HYBRID_TOP,
   DRASTIC_LAYOUT_HYBRID_BOTTOM,
   DRASTIC_LAYOUT_CUSTOM,
+  DRASTIC_LAYOUT_PRIORITY_TOP,
+  DRASTIC_LAYOUT_PRIORITY_BOTTOM,
+  DRASTIC_LAYOUT_PIP_TOP,
+  DRASTIC_LAYOUT_PIP_BOTTOM,
+  DRASTIC_LAYOUT_COUNT,
 } DrasticLayoutMode;
+
+DrasticLayoutMode drastic_layout_from_key(const char *key);
+const char *drastic_layout_key(DrasticLayoutMode mode);
 
 typedef enum {
   DRASTIC_FILTER_NEAREST,
@@ -54,6 +62,7 @@ typedef struct {
   float height;
   int screen;       /* 0 = DS top, 1 = DS bottom */
   int touch_target; /* accepts touchscreen input */
+  bool blocks_touch; /* opaque PiP inset, including a non-interactive top screen */
 } DrasticScreenRect;
 
 typedef struct {

@@ -903,8 +903,9 @@ static void render_cheats(DrasticIngameMenu *menu) {
 
 static const char *layout_label(DrasticLayoutMode layout) {
   static const char *labels[] = {
-    "Vertical", "Horizontal", "Top only", "Touch only", "Hybrid top",
-    "Hybrid touch", "Custom"
+    "Vertical", "Horizontal", "Top only", "Touch only", "Triple (top large)",
+    "Triple (touch large)", "Custom", "Top priority", "Touch priority",
+    "PiP (top large)", "PiP (touch large)"
   };
   return (unsigned)layout < sizeof(labels) / sizeof(*labels)
       ? labels[layout] : labels[0];
@@ -1570,15 +1571,6 @@ static void update_cheats(DrasticIngameMenu *menu, u64 pressed) {
   }
 }
 
-static const char *layout_value(DrasticLayoutMode layout) {
-  static const char *values[] = {
-    "vertical", "horizontal", "top", "bottom", "hybrid_top",
-    "hybrid_bottom", "custom"
-  };
-  return (unsigned)layout < sizeof(values) / sizeof(*values)
-      ? values[layout] : values[0];
-}
-
 static int change_direction(u64 pressed) {
   if (pressed & HidNpadButton_Left) return -1;
   if (pressed & (HidNpadButton_Right | HidNpadButton_A)) return 1;
@@ -1876,8 +1868,8 @@ static void update_display(DrasticIngameMenu *menu, u64 pressed) {
   switch (selection) {
     case DISPLAY_LAYOUT:
       menu->config->layout = (DrasticLayoutMode)(
-          ((int)menu->config->layout + direction + 7) % 7);
-      save_string("Wrapper/Layout", layout_value(menu->config->layout));
+          ((int)menu->config->layout + direction + DRASTIC_LAYOUT_COUNT) % DRASTIC_LAYOUT_COUNT);
+      save_string("Wrapper/Layout", drastic_layout_key(menu->config->layout));
       break;
     case DISPLAY_SWAP:
       menu->config->swap_screens ^= 1;

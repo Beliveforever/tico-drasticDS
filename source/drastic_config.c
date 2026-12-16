@@ -121,15 +121,7 @@ uint64_t drastic_config_for_fast_forward(uint64_t config) {
 }
 
 static DrasticLayoutMode read_layout(void) {
-  const char *layout = prefs_get_string("Wrapper/Layout", "horizontal");
-  if (!strcmp(layout, "vertical")) return DRASTIC_LAYOUT_VERTICAL;
-  if (!strcmp(layout, "horizontal")) return DRASTIC_LAYOUT_HORIZONTAL;
-  if (!strcmp(layout, "top")) return DRASTIC_LAYOUT_TOP_ONLY;
-  if (!strcmp(layout, "bottom")) return DRASTIC_LAYOUT_BOTTOM_ONLY;
-  if (!strcmp(layout, "hybrid_top")) return DRASTIC_LAYOUT_HYBRID_TOP;
-  if (!strcmp(layout, "hybrid_bottom")) return DRASTIC_LAYOUT_HYBRID_BOTTOM;
-  if (!strcmp(layout, "custom")) return DRASTIC_LAYOUT_CUSTOM;
-  return DRASTIC_LAYOUT_HORIZONTAL;
+  return drastic_layout_from_key(prefs_get_string("Wrapper/Layout", "horizontal"));
 }
 
 static DrasticVideoFilter read_filter(DrasticRuntimeConfig *config) {
