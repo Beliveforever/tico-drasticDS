@@ -262,10 +262,10 @@ const char *drastic_cheat_database_path(const char *path) {
   if (backslash && (!name || backslash > name)) name = backslash;
   if (strcasecmp(name ? name + 1 : path, "usrcheat.dat")) return NULL;
 #ifdef WOPLAY_MODULE
-  const char *database = wo_nds_firmware("usrcheat.dat");
-  if (database) return database;
-#endif
+  return wo_nds_firmware("usrcheat.dat");
+#else
   return SYSTEM_DIR "/usrcheat.dat";
+#endif
 }
 
 const char *fix_path(const char *path) {
