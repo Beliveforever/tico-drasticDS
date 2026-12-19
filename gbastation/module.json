@@ -1,7 +1,7 @@
 {
   "id": "drastic",
   "name": "DraStic",
-  "version": "1.2.4",
+  "version": "1.2.5",
   "nro": "woplay-drastic.nro",
   "settings": "../../config/cores/drastic/settings.json",
   "displayPresetOptions": [
@@ -32,7 +32,8 @@
   "hostSessionVersion": 1,
   "switchReturnVersion": 1,
   "profileStorageVersion": 1,
-  "userStorageVersion": 1,
+  "storagePathsVersion": 1,
+  "playSessionVersion": 1,
   "stateExtensions": [
     ".dss"
   ],
