@@ -26,7 +26,7 @@ endif
 STORAGE_BUILD ?= $(TOPDIR)/launcher/dependencies/build
 LIBSMB2_INCLUDE ?= $(STORAGE_BUILD)/_deps/libsmb2-src/include
 LIBUSBHSFS_INCLUDE ?= $(STORAGE_BUILD)/_deps/libusbhsfs-src/include
-MESA_SDK ?= $(TOPDIR)/../mesa-switch-unified-sdk
+MESA_SDK ?= $(DEVKITPRO)/portlibs/switch
 DEKO_DEPS ?= $(TOPDIR)/.drasticds-nx-cache/deko-deps
 DEKO_LIBS := $(DEKO_DEPS)/lsfg/liblsfg.a \
 			 $(DEKO_DEPS)/lsfg/liblsfg_spirv_cross.a \
@@ -47,9 +47,9 @@ APP_TITLE := WoPlay DraStic
 APP_AUTHOR := WoPlay
 APP_VERSION := $(shell sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' "$(TOPDIR)/gbastation/module.json")
 BUILD := build_woplay
-WOPLAY_SDK ?= $(TOPDIR)/../GBAStationEX/build/native-switch
+WOPLAY_SDK ?= $(TOPDIR)/build/native-switch
 DEFINES += -DWOPLAY_MODULE
-INCLUDES += $(TOPDIR)/../GBAStationEX/tools/cores/native
+INCLUDES += $(TOPDIR)/woplay-sdk/tools/cores/native
 WOPLAY_LINK := -Wl,--wrap=main,--wrap=envSetNextLoad,-u,__wrap_envGetHeapOverrideAddr,--wrap=envGetHeapOverrideAddr,--wrap=envGetHeapOverrideSize $(WOPLAY_SDK)/tico-menu.o \
   $(WOPLAY_SDK)/libwoplay_tico.a $(WOPLAY_SDK)/libwoplay_native.a \
   $(WOPLAY_SDK)/sdk/libgbs_emulation.a $(WOPLAY_SDK)/sdk/libgbs_core_common.a -lmbedcrypto
@@ -69,18 +69,18 @@ endif
 # once and the host selects Vulkan or EGL at runtime from drastic.ini.
 DEFINES	+=	-DUSE_VULKAN -DUSE_OPENGL -DVK_USE_PLATFORM_VI_NN
 VULKAN_INCLUDE ?= $(MESA_SDK)/include
-SOURCES	+=	source/lsfg \
-			third_party/lsfg-vk/lsfg-vk-common/src/helpers \
-			third_party/lsfg-vk/lsfg-vk-common/src/vulkan \
-			third_party/lsfg-vk/lsfg-vk-backend/src \
-			third_party/lsfg-vk/lsfg-vk-backend/src/extraction \
-			third_party/lsfg-vk/lsfg-vk-backend/src/helpers \
-			third_party/lsfg-vk/lsfg-vk-backend/src/shaderchains
-INCLUDES	+=	source/lsfg \
+SOURCES	+=	source/lsfg woplay-sdk/graphics/source/lsfg \
+			woplay-sdk/graphics/third_party/lsfg-vk/lsfg-vk-common/src/helpers \
+			woplay-sdk/graphics/third_party/lsfg-vk/lsfg-vk-common/src/vulkan \
+			woplay-sdk/graphics/third_party/lsfg-vk/lsfg-vk-backend/src \
+			woplay-sdk/graphics/third_party/lsfg-vk/lsfg-vk-backend/src/extraction \
+			woplay-sdk/graphics/third_party/lsfg-vk/lsfg-vk-backend/src/helpers \
+			woplay-sdk/graphics/third_party/lsfg-vk/lsfg-vk-backend/src/shaderchains
+INCLUDES	+=	source/lsfg woplay-sdk/graphics/source/lsfg \
 			$(VULKAN_INCLUDE) \
-			third_party/lsfg-vk/lsfg-vk-common/include \
-			third_party/lsfg-vk/lsfg-vk-backend/include \
-			third_party/lsfg-vk/lsfg-vk-backend/src
+			woplay-sdk/graphics/third_party/lsfg-vk/lsfg-vk-common/include \
+			woplay-sdk/graphics/third_party/lsfg-vk/lsfg-vk-backend/include \
+			woplay-sdk/graphics/third_party/lsfg-vk/lsfg-vk-backend/src
 
 CFLAGS	:=	-Wall -Wextra $(OPTIMIZATION) -DNDEBUG -ffunction-sections -fdata-sections \
 			-fno-ident -ffile-prefix-map=$(CURDIR)=. \

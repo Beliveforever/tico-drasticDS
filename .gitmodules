@@ -1,0 +1,3 @@
+[submodule "woplay-sdk"]
+	path = woplay-sdk
+	url = https://github.com/Beliveforever/woplay-core-sdk.git

@@ -6,16 +6,16 @@ cd "$repo"
 export DEVKITPRO=${DEVKITPRO:-/opt/devkitpro}
 export DEVKITA64=${DEVKITA64:-$DEVKITPRO/devkitA64}
 export PATH="$DEVKITPRO/tools/bin:$DEVKITA64/bin:$PATH"
-sdk="$repo/../GBAStationEX"
+sdk="$repo/woplay-sdk"
 cache=${DRASTIC_BUILD_CACHE_DIR:-$repo/.drasticds-nx-cache}
-mesa=${MESA_SDK_DIR:-$repo/../mesa-switch/mesa-unified-install-26.3.1/opt/devkitpro/portlibs/switch}
+mesa=${MESA_SDK_DIR:-$DEVKITPRO/portlibs/switch}
 apk=${DRASTIC_APK_DIR:?Set DRASTIC_APK_DIR to the extracted ARM64 build 109 APK}
 jobs=${JOBS:-8}
 python=${PYTHON3:-python3}
-native=${WOPLAY_NATIVE_BUILD:-$sdk/build/native-switch}
+native=${WOPLAY_NATIVE_BUILD:-$repo/build/native-switch}
 output=${1:?Supply the output module ZIP path}
 cross=(-G Ninja "-DCMAKE_TOOLCHAIN_FILE=$DEVKITPRO/cmake/Switch.cmake" -DCMAKE_BUILD_TYPE=Release)
-cmake -S "$sdk/tools/cores/native" -B "$native" "${cross[@]}"
+cmake -S "$sdk/tools/cores/native" -B "$native" "${cross[@]}" "-DWOPLAY_MESA=$mesa"
 cmake --build "$native" --target woplay_tico -j"$jobs"
 storage_args=()
 if [[ -n ${LIBSMB2_SOURCE:-} ]]; then storage_args+=("-DFETCHCONTENT_SOURCE_DIR_LIBSMB2=$LIBSMB2_SOURCE"); fi
